@@ -42,6 +42,11 @@ class Dolphin:
         self.frame = 0
         self.directory = tempfile.TemporaryDirectory(dir=LOCAL)
         user = Path(self.directory.name)
+        # The game draws its own side panels when Wii IPL.AR is widescreen.
+        # Set the console aspect before boot, only in this temporary profile.
+        settings = user / "GameSettings"
+        settings.mkdir()
+        (settings / "RM8E01.ini").write_text("[Wii]\nWidescreen = False\n")
         config = user / "Config"
         config.mkdir()
         (config / "Dolphin.ini").write_text(

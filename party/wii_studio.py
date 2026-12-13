@@ -44,12 +44,12 @@ class Waiting(Exception):
     pass
 
 
-def game_picture(frame):
-    """MP8's 16:9 image has a 4:3 playfield and two decorative side panels."""
-    margin = frame.width // 8
-    return frame.crop((margin, 0, frame.width - margin, frame.height)).resize(
-        (960, 720), Image.Resampling.BICUBIC
-    )
+def game_picture(frame, *, widescreen=False):
+    """Keep the complete native frame. Older Wii states include side panels."""
+    if widescreen:
+        margin = frame.width // 8
+        frame = frame.crop((margin, 0, frame.width - margin, frame.height))
+    return frame.resize((960, 720), Image.Resampling.BICUBIC)
 
 
 class Studio:
@@ -66,6 +66,7 @@ class Studio:
         self.origin = self.id
         self.path = SAVES / self.id
         self.preview = Path(d.directory.name) / "frame.jpg"
+        self.widescreen = False
         self.control = BoardControl(d, api, self.ask)
         self.history = {n: [] for n in NAMES}
         self.attempts = dict.fromkeys(NAMES, 0)
@@ -105,6 +106,7 @@ class Studio:
             "id": self.id,
             "origin": self.origin,
             "game": 8,
+            "widescreen": self.widescreen,
             "index": 0,
             "kinds": self.kinds,
             "models": self.models,
@@ -169,6 +171,7 @@ class Studio:
             raise ValueError("Dolphin could not restore this Wii checkpoint.")
         self.d.sound()
         self.d.frame = info["frame"] + 1
+        self.widescreen = info.get("widescreen", True)
         self.turn = info["turn"]
         self.completed = info["lastRound"]
         self.origin = info["origin"]
@@ -291,16 +294,13 @@ class Studio:
         frame = self.d.image()
         if frame is None:
             frame = Image.new("RGB", (640, 480))
+        screen = game_picture(frame, widescreen=self.widescreen)
         temp = self.preview.with_suffix(".tmp")
-        # Dolphin supplies anamorphic pixels. The live view keeps the Wii borders.
-        frame.resize((960, 540), Image.Resampling.BILINEAR).save(
-            temp, format="JPEG", quality=89
-        )
+        screen.save(temp, format="JPEG", quality=89)
         temp.replace(self.preview)
         enc = self.encoder
         if not enc or preview_only:
             return
-        screen = game_picture(frame)
         if enc.width == 1280:
             rows = []
             for row in sorted(self.scores, key=lambda s: s["port"]):
@@ -450,7 +450,7 @@ def watch(config, output, roster):
     cpu, api, threads = roster
     if threads or len(cpu) + len(api) != 4 or config["index"] != 0:
         raise ValueError("Tycoon Town supports local CPU and API seats only.")
-    if not OPENING.is_file():
+    if not config.get("resume") and not OPENING.is_file():
         raise ValueError("Prepare the Wii opening with python -m party.prepare8 first.")
     for s in config["seats"]:
         s.pop("key", None)

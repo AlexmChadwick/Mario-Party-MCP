@@ -495,9 +495,13 @@ def results_visible(frame):
     if not frame:
         return False
     view = frame.resize((640, 480))
-    red, green, blue = view.getpixel((518, 433))
-    left = view.getpixel((161, 416))
-    return red > green + 28 and blue > green + 10 and left[2] > max(left[:2]) + 55
+    # Native 4:3 and older widescreen checkpoints place the buttons differently.
+    for details_x, next_x in ((108, 584), (161, 518)):
+        red, green, blue = view.getpixel((next_x, 433))
+        left = view.getpixel((details_x, 416))
+        if red > green + 28 and blue > green + 10 and left[2] > max(left[:2]) + 55:
+            return True
+    return False
 
 
 @dataclass

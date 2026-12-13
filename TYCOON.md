@@ -31,7 +31,7 @@ Party Watch checks the game locally. Dialogue, animations and repeated views of 
 
 ## Saving and recording
 
-The live preview shows the full 16:9 Wii picture. Recordings remove the decorative side banners. Clean and Narrated use the 960 × 720 playfield. Sidebar adds the player panel beside that same playfield for a 1280 × 720 video.
+New matches use the Wii’s native 4:3 mode. The live preview, Clean and Narrated show the full 960 × 720 picture, including the awards and final results. Sidebar adds the player panel for a 1280 × 720 video. Older widescreen saves keep their original game state and Party Watch removes their decorative side panels for display and recording.
 
 Choose Clean, Sidebar, Narrated or a combination. Capture uses Wii frames and the emulator’s own stereo audio. Voiceover runs in post. CPU players have no commentary. At **Results ready**, the Wii scoreboard includes bonus stars. Choose **Save & end** to finish the files. The app keeps checkpoints at round boundaries and before and after model decisions. **Resume** opens a separate paused copy with the saved models and their individual histories. A resumed recording starts a new segment. Allow space for recordings and roughly 50 MB per retained Wii checkpoint.
 
@@ -45,6 +45,8 @@ Start one MCP player against three CPUs with `start_tycoon(player="Astra", turns
 - `close_game()` ends the standalone session. Autosaves and recording are Mac app features.
 
 ## Prepare another Apple silicon Mac
+
+If you already have an older widescreen opening, run `.venv/bin/python -m party.prepare8` once to prepare the new `tycoon-4x3.sav`. This leaves existing match saves intact.
 
 Install the Python environment described in [README](README.md), Apple Command Line Tools, CMake, Ninja and FFmpeg. Use a local USA revision 1 RVZ at `~/Downloads/Mario Party 8 (USA) (Rev 1).rvz` or set `MP8_ROM` for the app and server. From the project directory run
 

@@ -2,7 +2,8 @@
 
 from .dolphin import LOCAL, Dolphin
 
-OPENING = LOCAL / "tycoon.sav"
+# The Wii aspect setting is part of the game state once it has booted.
+OPENING = LOCAL / "tycoon-4x3.sav"
 SYSTEM = 0x228758
 CONF = 0x2282D0
 PLAYER = CONF + 40
@@ -41,7 +42,7 @@ def prepare(d):
         tap(d, n, "A B")
     d.step(5, ["A"])
     d.step(70)
-    d.step(45, (), -0.3, -0.5)
+    d.step(45, (), 0, -0.62)
     for x, y, n in [(255, 300, 195), (310, 217, 70), (490, 251, 60)]:
         tap(d, n, "A", (x - 335) / 380, (174 - y) / 240)
     hit(d, 205, 224, 100)

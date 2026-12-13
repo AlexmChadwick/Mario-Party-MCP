@@ -153,9 +153,16 @@ struct Watch: View {
         }.padding(12).background(Color.gold, in: RoundedRectangle(cornerRadius: 12))
       }
       HStack(spacing: 16) {
-        GameFrame(path: state.path).frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
-          .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.ink, lineWidth: 2))
+        Group {
+          let screen = GameFrame(path: state.path).frame(maxWidth: .infinity, maxHeight: .infinity)
+          if match.game == 8 {
+            screen.aspectRatio(4.0 / 3.0, contentMode: .fit)
+          } else {
+            screen
+          }
+        }
+        .background(.black).clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.ink, lineWidth: 2))
         VStack(alignment: .leading, spacing: 9) {
           HStack {
             Circle().fill(state.paused || state.issue != nil ? .orange : .green).frame(
