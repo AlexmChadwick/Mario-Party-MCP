@@ -31,6 +31,8 @@ Party Watch checks the game locally. Dialogue, animations and repeated views of 
 
 ## Saving and recording
 
+The live preview shows the full 16:9 Wii picture. Recordings remove the decorative side banners. Clean and Narrated use the 960 × 720 playfield. Sidebar adds the player panel beside that same playfield for a 1280 × 720 video.
+
 Choose Clean, Sidebar, Narrated or a combination. Capture uses Wii frames and the emulator’s own stereo audio. Voiceover runs in post. CPU players have no commentary. At **Results ready**, the Wii scoreboard includes bonus stars. Choose **Save & end** to finish the files. The app keeps checkpoints at round boundaries and before and after model decisions. **Resume** opens a separate paused copy with the saved models and their individual histories. A resumed recording starts a new segment. Allow space for recordings and roughly 50 MB per retained Wii checkpoint.
 
 ## Standalone MCP

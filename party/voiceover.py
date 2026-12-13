@@ -24,6 +24,7 @@ from .recording import (
     RecordingError,
     ensure_space,
     font,
+    gameplay_filter,
     wrap,
 )
 from .speech import OPENAI_VOICES, cached_line
@@ -248,7 +249,7 @@ def render(folder, models=False, voices=VOICES, *, openai_key=None):
                         "-map",
                         "0:v:0",
                         "-vf",
-                        "crop=960:720:0:0",
+                        gameplay_filter(folder),
                         "-fps_mode",
                         "passthrough",
                         "-pix_fmt",

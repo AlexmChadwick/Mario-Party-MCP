@@ -16,6 +16,21 @@ from .state import CHARACTERS
 
 GIB = 1 << 30
 RESERVE = GIB
+WII_LAYOUT = "Wii-4x3.json"
+
+
+def gameplay_filter(folder):
+    """Extract the game portion of Clean, Source or Commentary for narration."""
+    # Early Wii recordings put the entire anamorphic frame into the first
+    # 960 pixels. Correct just that picture, before drawing any captions.
+    if (
+        re.fullmatch(r"Party Watch [0-9. -]+ MP8 [a-z0-9_]+", folder.name)
+        and not (folder / WII_LAYOUT).exists()
+    ):
+        return "crop=720:720:120:0,scale=960:720:flags=lanczos,setsar=1"
+    return "crop=960:720:0:0"
+
+
 # (live video tracks, automatically narrate after the match). The narrator
 # can crop a sidebar capture, so no third live stream is required.
 OUTPUTS = {

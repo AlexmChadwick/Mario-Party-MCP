@@ -18,7 +18,14 @@ from PIL import Image
 from .dolphin import Dolphin
 from .players import NAMES, decision_failure
 from .prepare8 import BOARD, OPENING, SCENE, SYSTEM, start
-from .recording import Encoder, RecordingError, ensure_space, needed, sidebar
+from .recording import (
+    WII_LAYOUT,
+    Encoder,
+    RecordingError,
+    ensure_space,
+    needed,
+    sidebar,
+)
 from .recovery import SAVES, atomic
 from .tycoon import (
     TITLE,
@@ -35,6 +42,14 @@ from .tycoon import (
 
 class Waiting(Exception):
     pass
+
+
+def game_picture(frame):
+    """MP8's 16:9 image has a 4:3 playfield and two decorative side panels."""
+    margin = frame.width // 8
+    return frame.crop((margin, 0, frame.width - margin, frame.height)).resize(
+        (960, 720), Image.Resampling.BICUBIC
+    )
 
 
 class Studio:
@@ -277,12 +292,15 @@ class Studio:
         if frame is None:
             frame = Image.new("RGB", (640, 480))
         temp = self.preview.with_suffix(".tmp")
-        frame.save(temp, format="JPEG", quality=89)
+        # Dolphin supplies anamorphic pixels. The live view keeps the Wii borders.
+        frame.resize((960, 540), Image.Resampling.BILINEAR).save(
+            temp, format="JPEG", quality=89
+        )
         temp.replace(self.preview)
         enc = self.encoder
         if not enc or preview_only:
             return
-        screen = frame.resize((960, 720))
+        screen = game_picture(frame)
         if enc.width == 1280:
             rows = []
             for row in sorted(self.scores, key=lambda s: s["port"]):
@@ -369,6 +387,11 @@ class Studio:
             ensure_space(base, needed(self.config))
             self.folder = tempfile.mkdtemp(
                 dir=base, prefix=time.strftime("Party Watch %Y-%m-%d %H.%M.%S MP8 ")
+            )
+            (Path(self.folder) / WII_LAYOUT).write_text(
+                json.dumps(
+                    {"game": 8, "gameWidth": 960, "height": 720, "borders": False}
+                )
             )
             self.encoder = Encoder(
                 Path(self.folder), self.config["record"], sample_rate=48000
