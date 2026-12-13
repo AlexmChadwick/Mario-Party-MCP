@@ -542,7 +542,7 @@ struct Setup: View {
           (match.isTest
             ? "Play stops after two rounds. Each turn can take multiple requests. " : "")
             + (match.game == 8
-              ? "Each API player has a limit of \(match.limit) paid calls. Only investments, forks and Candy use prompt a model. Failed requests wait for a manual retry."
+              ? "Each API player has a limit of \(match.limit) paid calls. Models choose investments, routes, purchases, Candy use and discards. Failed requests wait for a manual retry."
               : "OpenAI API players (\(match.apiCount)) can use up to \(match.limit) paid requests each, including up to five retries per failed move. Codex threads (\(match.codexCount)) consume Codex usage when they wake. Play begins when all seats are filled.")
         )
       }

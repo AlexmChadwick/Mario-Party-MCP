@@ -32,6 +32,7 @@ from .tycoon import (
     Awards,
     Bid,
     BoardControl,
+    CandyChange,
     decide,
     hotels,
     players,
@@ -121,6 +122,7 @@ class Studio:
             "thoughts": self.thoughts,
             "seen": list(ctrl.seen),
             "bid": asdict(ctrl.bid) if ctrl.bid else None,
+            "candyChange": asdict(ctrl.change) if ctrl.change else None,
             "since": ctrl.since,
             "current": ctrl.current,
             "testComplete": self.done,
@@ -179,6 +181,9 @@ class Studio:
         self.thoughts = info["thoughts"]
         self.control.seen = set(map(tuple, info["seen"]))
         self.control.bid = Bid(**info["bid"]) if info["bid"] else None
+        self.control.change = (
+            CandyChange(**info["candyChange"]) if info.get("candyChange") else None
+        )
         self.control.since = info["since"]
         self.control.current = tuple(info["current"]) if info["current"] else None
         self.done = info["testComplete"]
@@ -435,7 +440,7 @@ class Studio:
                     self.emit()
                     continue
             else:
-                d.step(2)
+                self.control.step()
             self.render()
             if time.monotonic() - self.last_emit > 0.35:
                 self.emit()

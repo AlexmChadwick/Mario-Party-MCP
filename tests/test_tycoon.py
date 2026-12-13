@@ -9,19 +9,27 @@ from party.dolphin import Dolphin
 from party.players import NAMES, DecisionError, Profile
 from party.prepare8 import BOARD, CAST, CONF, PLAYER, RNG_STATES, SCENE, SYSTEM, start
 from party.tycoon import (
+    CHARACTERS,
+    DISCARD,
     FORK,
+    MOVING,
     NATIVE_BASE,
+    PICKUP,
     PRE_ROLL,
     QUESTIONS,
     REFERENCE_BASE,
+    SHOP_OPEN,
+    SHOP_VISIT,
     SLIDER,
     BoardControl,
     Mismatch,
     SingleSeat,
+    api_observations,
     decide,
     hotels,
     legal_bids,
     players,
+    shop_options,
 )
 from party.wii_studio import Studio, Waiting
 
@@ -194,6 +202,152 @@ class TestTycoon(unittest.TestCase):
         self.assertEqual(self.ask.call_args.args[0]["choices"], [0, 1, 3])
         self.assertEqual(d.read(menu + 0xF8, 13), struct.pack(">iiiB", 0, 4, 0, 1))
 
+    def shop(self, stock=(9, 0, 0)):
+        d = self.d
+        q, obj = 0x90100000, 0x90200000
+        d.stack = {SHOP_VISIT: q + 128, SHOP_OPEN: q, 0x80415D10: q - 16}
+        d.write(PLAYER + 16, struct.pack(">H", 40))
+        d.set(q - 8, obj)
+        d.set(obj, 0x80598C1C)
+        d.set(obj + 16, 3)
+        d.set(obj + 24, obj + 256)
+        d.set(obj + 12, obj + 512)
+        d.write(obj + 512, struct.pack(">3I", *stock))
+        return q, obj
+
+    def test_shop_only_affordable_distinct_options_and_public_context(self):
+        q, obj = self.shop()
+        self.ask.return_value = 1
+        self.ticks()
+        self.ask.assert_called_once()
+        data = api_observations(self.ask.call_args.args[0], [])
+        self.assertEqual(data["decision"], "shop")
+        self.assertEqual(data["choices"], [0, 1])
+        self.assertEqual(data["shopStock"][0], {"candy": "Bowlo", "price": 15})
+        self.assertEqual(
+            data["shopOptions"], {"1": {"candy": "Twice", "price": 5, "discard": None}}
+        )
+        for name in NAMES:
+            self.assertNotIn(name, json.dumps(data))
+        self.assertEqual(self.d.read(obj + 0x3C, 4), struct.pack(">I", 1))
+        self.assertEqual(self.d.read(q + 8, 1), b"\x01")
+        self.d.stack = {}
+        self.d.write(PLAYER + 6, b"\x00")
+        self.d.write(PLAYER + 38, b"\0\x05")
+        self.ticks()
+        self.assertIsNone(self.ctrl.change)
+
+    def test_shop_discount_counts_strictly_higher_standings_and_unique_drops(self):
+        rows = players(self.d)
+        rows[1]["stars"] = 1
+        rows[2]["coins"] = 11
+        offers, options, actions = shop_options((1, 6, 9), [4, 4, 5], rows, 0)
+        self.assertEqual([o["price"] for o in offers], [15, 10, 5])
+        self.assertEqual(len(options), 4)
+        self.assertEqual(actions[4], (2, 5, 5))
+        rows[2]["coins"] = 10
+        offers, _, actions = shop_options((1, 6, 9), [], rows, 0)
+        self.assertEqual([o["price"] for o in offers], [20, 15, 15])
+        self.assertFalse(actions)
+
+    def test_shop_full_bag_retry_and_wrong_checkout(self):
+        self.shop()
+        d = self.d
+        d.write(PLAYER + 6, bytes([4, 4, 5]))
+        self.ask.side_effect = [Waiting(), 2]
+        with self.assertRaises(Waiting):
+            self.ticks(1)
+        self.assertFalse(self.ctrl.seen)
+        self.assertEqual(d.read(PLAYER + 6, 3), bytes([4, 4, 5]))
+        self.ticks()
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(self.ask.call_args_list[0], self.ask.call_args_list[1])
+        self.assertEqual(d.read(PLAYER + 6, 3), bytes([4, 4, 255]))
+        self.assertEqual(self.ctrl.change.inventory, [4, 4, 0])
+        d.stack = {}
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+
+    def test_no_affordable_offer_passes_once_and_unknown_stock_stops(self):
+        q, _ = self.shop((1, 5, 9))
+        self.d.write(q + 8, b"\x01")
+        self.ticks()
+        self.ask.assert_not_called()
+        self.assertEqual(self.d.read(q + 8, 1), b"\0")
+        self.assertEqual(len(self.ctrl.seen), 1)
+        self.d.stack = {}
+        self.ticks(1)
+        self.d.write(SYSTEM + 12, bytes([5]))
+        self.shop((1, 5, 99))
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        self.ask.assert_not_called()
+
+    def test_shop_ignored_for_cpu_final_turn_transform_and_too_few_coins(self):
+        self.shop()
+        d = self.d
+        self.ctrl.models = ()
+        self.ticks(1)
+        self.ctrl.models = NAMES
+        d.write(SYSTEM + 12, bytes([50]))
+        self.ticks(1)
+        d.write(SYSTEM + 12, bytes([49]))
+        d.write(PLAYER + 26, b"\0\x09")
+        self.ticks(1)
+        d.write(PLAYER + 26, b"\xff\xff")
+        d.write(PLAYER + 38, b"\0\x04")
+        self.ticks(1)
+        self.ask.assert_not_called()
+        self.assertFalse(self.ctrl.seen)
+
+    def test_approach_restores_com_even_if_step_fails(self):
+        d = self.d
+        d.stack = {MOVING: 123}
+        d.write(PLAYER + 20, b"\0\x5c")
+        flag = d.read(PLAYER, 1)
+        self.ctrl.tick()
+
+        def fail(n):
+            self.assertEqual(n, 2)
+            self.assertFalse(d.read(PLAYER, 1)[0] & 0x20)
+            raise OSError
+
+        d.step = fail
+        with self.assertRaises(OSError):
+            self.ctrl.step()
+        self.assertEqual(d.read(PLAYER, 1), flag)
+        self.ask.assert_not_called()
+
+    def test_free_candy_keep_or_replace_once(self):
+        d = self.d
+        q, obj = 0x90100000, 0x90200000
+        d.stack = {PRE_ROLL: q, DISCARD: 1, PICKUP: 2}
+        d.write(PLAYER + 6, bytes([4, 4, 6]))
+        d.write(PLAYER + 16, b"\0\x02")
+        d.set(q - 24, obj)
+        d.set(obj, 0x80595540)
+        d.set(obj + 0xDC, 4)
+        d.set(obj + 0xD8, q + 256)
+        d.write(q + 256, struct.pack(">4I", 4, 4, 4, 6))
+        self.ask.return_value = 3
+        self.ticks()
+        self.ask.assert_called_once()
+        data = api_observations(self.ask.call_args.args[0], [])
+        self.assertEqual(data["newCandy"], "Springo")
+        self.assertEqual(data["discardOptions"], {"0": "Springo", "3": "Vampire"})
+        self.assertEqual(data["choices"], [0, 3])
+        self.assertEqual(self.ctrl.change.inventory, [4, 4, 4])
+        d.write(PLAYER + 6, bytes([4, 4, 4]))
+        menu = d.stack
+        d.stack = {}
+        self.ticks(1)
+        d.stack = menu
+        d.write(SYSTEM + 12, bytes([5]))
+        d.write(q + 256, struct.pack(">4I", 4, 4, 4, 4))
+        self.ticks()
+        self.assertEqual(d.read(obj + 0xF8, 13), struct.pack(">iiiB", 0, 4, 0, 1))
+        self.ask.assert_called_once()
+
     def hotel(self, pc=0x803DDBE0):
         d = self.d
         q = 0x90100000
@@ -354,6 +508,60 @@ class TestTycoon(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.choose(p["decision_id"], 1)
 
+    def test_api_removes_old_aliases_without_changing_saved_history_or_monitor(self):
+        self.hotel()
+        self.d.write(SYSTEM + 0x64, bytes([3, 0, 5, 7, 0, 0, 0, 9]))
+        self.ticks()
+        public = self.ask.call_args.args[0]
+        public["models"] = ["gpt-6-luna"]
+        history = [
+            {
+                "turn": 1,
+                "decision": "invest",
+                "at": "southwest",
+                "choice": 0,
+                "move": "I decline to invest.",
+                "reason": "Luna has 10 invested.",
+            },
+            {
+                "turn": 2,
+                "decision": "invest",
+                "at": "southwest",
+                "choice": 23,
+                "move": "SOL can't outbid me.",
+                "reason": "I claim two stars.",
+            },
+            {
+                "turn": 3,
+                "decision": "route",
+                "at": 35,
+                "choice": 34,
+                "move": "gpt-6.2-sol",
+                "reason": "Test.",
+            },
+        ]
+        before = json.dumps([public, history])
+        data = api_observations(public, history)
+        self.assertEqual(before, json.dumps([public, history]))
+        self.assertEqual(data["player"], "Daisy")
+        self.assertEqual(
+            [p["character"] for p in data["playersInTurnOrder"]],
+            list(reversed(CHARACTERS)),
+        )
+        self.assertEqual(len(data["hotels"]), 7)
+        west, east = data["hotels"][-2:]
+        self.assertEqual(
+            west["invested"], {"Daisy": 3, "Peach": 0, "Luigi": 5, "Mario": 7}
+        )
+        self.assertEqual(east["invested"]["Mario"], 9)
+        self.assertEqual(west["owner"], "Mario")
+        self.assertIsNone(data["hotels"][0]["owner"])
+        self.assertEqual(
+            [e["choice"] for e in data["yourPreviousDecisions"]], [0, 23, 34]
+        )
+        for label in (*NAMES, "gpt", "port", "models"):
+            self.assertNotIn(label.lower(), json.dumps(data).lower())
+
     def test_api_enum_and_isolated_context(self):
         def reply(v):
             return {
@@ -375,23 +583,44 @@ class TestTycoon(unittest.TestCase):
 
         send = Mock(return_value=reply(0))
         p = Profile(key="local-test", model="test")
-        for name in NAMES:
-            decide(p, {"player": name, "choices": [0, 3]}, [{"move": name}], send)
+        rows = players(self.d)
+        for name, character in zip(NAMES, CHARACTERS):
+            public = {
+                "player": name,
+                "playersInTurnOrder": rows,
+                "hotels": hotels(self.d, rows),
+                "choices": [0, 3],
+            }
+            history = [
+                {
+                    "turn": 1,
+                    "decision": "invest",
+                    "at": "center",
+                    "choice": 0,
+                    "move": f"I'm {character}.",
+                    "reason": "Save.",
+                }
+            ]
+            decide(p, public, history, send)
         self.assertEqual(
             len({c.args[1]["instructions"] for c in send.call_args_list}), 1
         )
-        for name, c in zip(NAMES, send.call_args_list):
+        for character, c in zip(CHARACTERS, send.call_args_list):
             payload = c.args[1]
             self.assertFalse(payload["store"])
+            for alias in NAMES:
+                self.assertNotIn(alias, json.dumps(payload))
+            data = json.loads(payload["input"])
+            self.assertEqual(data["player"], character)
             self.assertEqual(
-                json.loads(payload["input"])["yourPreviousDecisions"], [{"move": name}]
+                data["yourPreviousDecisions"][0]["move"], f"I'm {character}."
             )
             props = payload["text"]["format"]["schema"]["properties"]
             self.assertEqual(set(props), {"choice", "move", "reason"})
             self.assertEqual(props["choice"]["enum"], [0, 3])
         for v in [True, "3", 5, -1]:
             with self.assertRaises(DecisionError):
-                decide(p, {"choices": [0, 3]}, [], Mock(return_value=reply(v)))
+                decide(p, public, [], Mock(return_value=reply(v)))
 
     def test_unavailable_api_stays_on_same_frame(self):
         s = Mock()

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from party.dolphin import Dolphin
 from party.players import NAMES
 from party.prepare8 import BOARD, PLAYER, SCENE, SYSTEM, start
-from party.tycoon import Awards, BoardControl, SingleSeat, word
+from party.tycoon import CANDY, Awards, BoardControl, SingleSeat, players, word
 
 
 def opening(d):
@@ -50,7 +50,7 @@ def events(d):
             if 1 < steps <= 10 and at == space:
                 d.write(addr + 15, b"\x01")
             control.tick()
-            d.step(2)
+            control.step()
         else:
             raise AssertionError("Event failed to finish")
         reached = int.from_bytes(d.read(addr + 16, 2), "big")
@@ -73,12 +73,96 @@ def events(d):
         assert [row[3] for row in snap["board"] if row[0] in (15, 61)] == [expected] * 2
         if slot < 2:
             run(slot, 16 if slot == 0 else 74)
-    for space in (18, 52, 71, 91, 95, 85, 27):
+    for space in (18, 52, 71, 91, 95):
         d.load_file(state)
         d.step(4)
         d.write(PLAYER + 38, b"\0\x32")
         d.write(SYSTEM + 0x50, bytes([0, 30, 0, 0] * 5))
         run(0, space)
+
+
+def shops(d):
+    """Drive real checkouts and free pickups from disposable pre-roll saves."""
+    state = opening(d)
+
+    def run(space, coins, held, expected, skip=False, late=False, cpu=False, use=False):
+        d.load_file(state)
+        d.step(4)
+        d.write(PLAYER + 16, struct.pack(">3H", space, space, space))
+        d.write(PLAYER + 38, struct.pack(">H", coins))
+        d.write(PLAYER + 6, bytes(held).ljust(3, b"\xff"))
+        if late:
+            d.write(SYSTEM + 12, d.read(SYSTEM + 13, 1))
+        calls = []
+        bag = [CANDY[v] for v in held]
+        balance = coins
+
+        def choose(p):
+            nonlocal balance
+            kind = p["decision"]
+            calls.append(kind)
+            assert kind not in calls[:-1] and len(p["choices"]) >= 2
+            if kind == "candy":
+                return int(use)
+            assert kind == expected
+            choice = p["choices"][-1]
+            if kind == "shop":
+                assert p["at"] == {27: 40, 85: 92}[space]
+                assert len(p["shopStock"]) == 3
+                assert all(o["price"] <= coins for o in p["shopOptions"].values())
+                if not skip:
+                    order = p["shopOptions"][str(choice)]
+                    balance -= order["price"]
+                    if order["discard"]:
+                        bag.remove(order["discard"])
+                    bag.append(order["candy"])
+            elif not skip:
+                bag.remove(p["discardOptions"][str(choice)])
+                bag.append(p["newCandy"])
+            return 0 if skip else choice
+
+        control = BoardControl(d, () if cpu else NAMES, choose)
+        for _ in range(2500):
+            if d.read(SYSTEM + 18, 1)[0] != 0:
+                break
+            steps, at = struct.unpack(">BH", d.read(PLAYER + 15, 3))
+            if 1 < steps <= 10 and at == space:
+                d.write(PLAYER + 15, b"\x01")
+            pending = control.change
+            control.tick()
+            if pending and not control.change:
+                row = players(d)[0]
+                assert (row["coins"], row["candy"]) == (balance, bag), row
+                break
+            if control.change and not pending:
+                control.tick()  # studio publication with no guest advance
+                if held and not skip:
+                    checkpoint = state.with_name("checkout.sav")
+                    d.save_file(checkpoint)
+                    d.load_file(checkpoint)
+                    d.step(1)
+            control.step()
+        else:
+            raise AssertionError("Shop or pickup stalled")
+        assert not control.change
+        assert calls == (["candy"] if held and not cpu else []) + (
+            [expected] if expected else []
+        ), calls
+        print(space, coins, held, calls, players(d)[0]["candy"], flush=True)
+
+    full = [0, 1, 2]
+    run(27, 50, [], "shop")
+    run(85, 50, full, "shop")
+    run(27, 50, full, "shop", skip=True)
+    run(85, 5, [], "shop")
+    run(27, 4, [], None)
+    run(85, 50, [], None, late=True)
+    run(27, 50, [], None, cpu=True)
+    run(27, 50, [7], None, use=True)
+    run(85, 50, [9], None, use=True)
+    run(9, 10, full, "discard")
+    run(19, 10, full, "discard", skip=True)
+    run(9, 10, [], None)
 
 
 def lucky(d):
@@ -114,7 +198,7 @@ def lucky(d):
                 elif turn == 2 and at in (274, 275):
                     d.write(addr + 15, bytes([4]))
         control.tick()
-        d.step(2)
+        control.step()
     assert turn == 3 and len(bids) == 4
     snap = SingleSeat(d, "Astra").status()
     for h in snap["hotels"]:
@@ -155,7 +239,7 @@ def darts(d):
             control.tick()
             if d.read(PLAYER + 15, 1)[0] in range(1, 31):
                 break
-            d.step(2)
+            control.step()
         else:
             raise AssertionError("Candy did not finish")
         expected = inventory.copy()
@@ -184,7 +268,7 @@ def darts(d):
                 PLAYER + 16, 2
             ) == bytes([0, 26]):
                 assert item == 255 or item not in d.read(PLAYER + 6, 3)
-            d.step(2)
+            control.step()
         else:
             raise AssertionError("CPU failed to finish its turn")
         print(item, n, calls, flush=True)
@@ -197,7 +281,7 @@ def match(d, turns):
 
     def choose(p):
         assert word(d, SCENE) == BOARD
-        key = (p["turn"], p["player"], p["decision"], p["at"])
+        key = (p["turn"], p["player"], p["decision"], p["at"], p.get("stepsLeft"))
         calls[key] += 1
         assert calls[key] == 1 and len(p["choices"]) >= 2
         assert len(p["hotels"]) == 7 and len(p["board"]) == 118
@@ -237,10 +321,10 @@ def match(d, turns):
                 break
             assert awards.frames < 20000
         else:
-            d.step(2)
+            control.step()
     else:
         raise AssertionError("Wii test exceeded frame budget")
-    assert control.bid is None
+    assert control.bid is None and control.change is None
     print(turns, "rounds", len(calls), "decisions", d.frame, "frames")
 
 
@@ -250,11 +334,14 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--darts", action="store_true")
     group.add_argument("--events", action="store_true")
+    group.add_argument("--shops", action="store_true")
     group.add_argument("--lucky", action="store_true")
     args = parser.parse_args()
     with Dolphin() as game:
         if args.events:
             events(game)
+        elif args.shops:
+            shops(game)
         elif args.lucky:
             lucky(game)
         elif args.darts:

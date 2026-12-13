@@ -14,7 +14,7 @@ from party import wii_studio as w
 from party.players import NAMES
 from party.prepare8 import RNG_STATES
 from party.studio import roster
-from party.tycoon import decide
+from party.tycoon import CHARACTERS, decide
 
 
 def run(root, turns):
@@ -45,11 +45,13 @@ def run(root, turns):
         assert api_key == "dummy-local-key"
         public = json.loads(request["input"])
         history = public.pop("yourPreviousDecisions")
-        name = public["player"]
-        assert request["model"] == name and all(h["move"] == name for h in history)
+        character = public["player"]
+        name = NAMES[CHARACTERS.index(character)]
+        assert request["model"] == name and all(h["move"] == character for h in history)
+        assert all(alias not in request["input"] for alias in NAMES)
         assert len(public["hotels"]) == 7 and len(public["board"]) == 118
         assert public["dkBowser"] in ("DK", "Bowser")
-        assert all(set(h["invested"]) == set(NAMES) for h in public["hotels"])
+        assert all(set(h["invested"]) == set(CHARACTERS) for h in public["hotels"])
         key = (public["turn"], name, public["decision"], public["at"])
         if not failed:
             failed.append((key, public))
@@ -63,11 +65,11 @@ def run(root, turns):
         index = 0
         if public["decision"] == "invest":
             index = min(len(choices) - 1, 1 + sum(calls.values()) % 11)
-        elif public["decision"] == "candy":
+        elif public["decision"] in ("candy", "shop", "discard"):
             index = 1
         elif public["decision"] == "route":
             index = public["turn"] % 2
-        action = {"choice": choices[index], "move": name, "reason": "Test move."}
+        action = {"choice": choices[index], "move": character, "reason": "Test move."}
         print("Decision", key, action["choice"], flush=True)
         content = [{"type": "output_text", "text": json.dumps(action)}]
         return {

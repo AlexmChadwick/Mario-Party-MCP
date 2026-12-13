@@ -17,17 +17,25 @@ Choose **Hotels** in the sidebar at any time. The columns show the coins each pl
 
 ## What the models control
 
-The game runs all four characters as Very Hard CPUs. Party Watch intercepts three kinds of menu before the game commits the choice.
+The game runs all four characters as Very Hard CPUs. Party Watch intercepts five kinds of decision for API seats before the game commits a choice.
 
 | Decision | Options |
 | --- | --- |
 | Invest | Decline or choose the exact amount of new coins. One decision covers the prompt and amount selector. |
 | Route | Select an outgoing space at a fork. |
 | Candy | Roll or use a Candy from inventory. Duplicate copies appear once. An empty inventory rolls automatically. |
+| Shop | Skip or buy an affordable offer at either shop. A full bag combines purchase and replacement in one choice. |
+| Discard | On a free pickup with a full bag, decline the new Candy or discard one held Candy. |
 
-The Wii CPU handles shops, timed inputs, the roll itself, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. An unrecognized board layout, unknown Candy at a model's choice, or a hotel amount selector without a model decision stops play to protect the experiment.
+For an eligible shop visit the controller temporarily enables the human entry check so the CPU cannot walk past without offering a choice. It restores CPU control before saving or asking the model. The prompt shows the current stock and prices. Duplicate offers and identical discards count once. Closed shops, unaffordable offers and forced outcomes cost no calls. When replacing a Candy at checkout, the controller removes the selected copy and the game charges the player and adds the purchase. The controller verifies the resulting balance and inventory when each transaction completes.
 
-Every model gets the same instructions. Its input contains the public map with current spaces and exits, all four positions, scores and inventories, all seven investment ledgers, the current legal choices and up to 24 of its own earlier choices and public comments. The board uses increasing x eastward and increasing z southward. The model receives structured data. No RAM dump, RNG state, future rolls, CPU suggestions or other players’ comments are sent.
+The Wii CPU handles timed inputs, the roll itself, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. An unrecognized board layout, unknown Candy at a model's choice, or a hotel amount selector without a model decision stops play to protect the experiment.
+
+Every API player gets the same instructions. Its input identifies players by character throughout the turn order and all seven hotel ledgers. The sidebar and recording still show the seat names. The API request uses the selected model ID for routing, and the game prompt omits model IDs and seat names.
+
+The input contains the public map with current spaces and exits, all four positions, scores and inventories, all seven investment ledgers, the current legal choices and up to 24 of the player's own earlier choices and public comments. The board uses increasing x eastward and increasing z southward. The model receives structured data. No RAM dump, RNG state, future rolls, CPU suggestions or other players’ comments are sent.
+
+Start a fresh game for a blinded experiment. When loading an older save, Party Watch omits earlier comments containing seat names or GPT identifiers from subsequent prompts. Decisions made before the change still stand.
 
 Party Watch checks the game locally. Dialogue, animations and repeated views of the same prompt do not produce additional API calls or narration. A failed request waits for **Retry**. Each attempt counts against the per-player cap, even after rewinding. An interrupted network request may have been billed.
 
@@ -43,7 +51,7 @@ Start one MCP player against three CPUs with `start_tycoon(player="Astra", turns
 
 - `tycoon_status()` reads the board, active face and the 28 contributions without advancing play or sending a model request.
 - `tycoon_wait(seconds=40)` advances to the next real decision. Repeat if it returns `running`. Waiting again on an unanswered choice returns the same decision ID.
-- `tycoon_choose(decision_id, choice)` accepts one listed integer exactly once. Use the next space ID for routes, the number of new coins for investments, or the listed Candy slot. Zero declines an investment or rolls normally.
+- `tycoon_choose(decision_id, choice)` accepts one listed integer exactly once. Use the next space ID for routes, the number of new coins for investments, or the listed Candy slot. For shops and free pickups use the listed shopOptions or discardOptions key. Zero declines an investment, skips a shop, declines a free pickup or rolls normally.
 - `close_game()` ends the standalone session. Autosaves and recording are Mac app features.
 
 ## Prepare another Apple silicon Mac
@@ -68,6 +76,7 @@ These tests use local scripts as players. No API key is needed. The event and in
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python tests/live_mcp.py 8
 .venv/bin/python tests/live_tycoon.py --darts
+.venv/bin/python tests/live_tycoon.py --shops
 .venv/bin/python tests/live_tycoon.py --events
 .venv/bin/python tests/live_tycoon.py --lucky
 .venv/bin/python tests/live_tycoon.py --turns 50

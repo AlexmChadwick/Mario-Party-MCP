@@ -1,6 +1,7 @@
 """Party Tent, RM8E01 revision 1. Only intercept positively identified board choices."""
 
 import json
+import re
 import struct
 from dataclasses import dataclass
 
@@ -41,6 +42,15 @@ CANDY = {
     9: "Bowlo",
 }
 PRE_ROLL = 0x804DDD54
+MOVING = 0x8046E4F0
+SHOP_VISIT = 0x8046E6C8
+SHOP_OPEN = 0x8054E4F0
+PICKUP = 0x8046E680
+DISCARD = 0x804C0038
+SHOPS = {40, 92}
+# Battle Royale, Koopa's Tycoon Town. The two price columns on the
+# board's Candy list are for places 1–2 and 3–4 (ties share a rank).
+PRICES = {0: (5, 5), 1: (20, 15), 2: (15, 10), 5: (20, 15), 6: (15, 10), 9: (15, 5)}
 FORK = 0x8046ED20
 EXITS = {35: (34, 93), 65: (85, 43), 81: (44, 66)}
 EVENTS = {
@@ -167,6 +177,48 @@ class Bid:
     set_slider: bool = False
 
 
+@dataclass
+class CandyChange:
+    menu: int
+    slot: int
+    coins: int
+    inventory: list[int]
+
+
+def can_shop(d, addr, row, models, turn, total):
+    # The game closes shops on the last turn. Transformations such as
+    # Bowlo and Bitsize run through them without stopping.
+    return (
+        row["name"] in models
+        and turn < total
+        and row["coins"] >= 5
+        and not 7 <= int.from_bytes(d.read(addr + 26, 2), "big") <= 15
+    )
+
+
+def shop_options(stock, held, rows, slot):
+    """One choice buys and, if necessary, replaces one held Candy."""
+
+    def score(row):
+        return row["stars"], row["coins"]
+
+    me = rows[slot]
+    discount = sum(score(p) > score(me) for p in rows) >= 2
+    offers, options, actions = [], {}, {}
+    for index, item in enumerate(stock):
+        require(item in PRICES)
+        price = PRICES[item][discount]
+        offer = {"candy": CANDY[item], "price": price}
+        offers.append(offer)
+        if price > me["coins"] or stock.index(item) != index:
+            continue
+        for drop in dict.fromkeys(held if len(held) == 3 else [None]):
+            key = len(actions) + 1
+            options[str(key)] = {**offer, "discard": CANDY.get(drop)}
+            actions[key] = (index, price, drop)
+    return offers, options, actions
+
+
 class BoardControl:
     """Synchronous. ask() runs with the guest stopped. No generic input or polling fallback."""
 
@@ -176,12 +228,14 @@ class BoardControl:
         self.ask = ask
         self.seen = set()
         self.bid = None
+        self.change = None
+        self.approach = None
         self.map = None
         self.since = None
         self.current = None
 
     def visit(self, turn, name, kind, space, steps):
-        # The shortest cycle through a hotel or a fork takes 26 spaces.
+        # The shortest cycle through a decision space takes 26 spaces.
         # A Thrice roll can therefore reach a real second visit, but a
         # refreshed window or a countdown cannot create a new decision.
         location = (turn, name, kind, space)
@@ -194,19 +248,42 @@ class BoardControl:
 
     def tick(self):
         d = self.d
+        self.approach = None
         if word(d, SCENE) != BOARD:
-            require(self.bid is None)
+            require(self.bid is None and self.change is None)
             self.current = None
             return
         turn, total, _, _, board, _, slot = d.read(SYSTEM + 12, 7)
         if slot > 3 or turn > total:
-            require(self.bid is None)
+            require(self.bid is None and self.change is None)
             self.current = None
             return
         require(board == 4)
         base, stack = d.tasks()
         self.offset = board_offset(base)
         tasks = {pc - self.offset: sp for pc, sp in stack.items()}
+        if self.change:
+            change = self.change
+            require(change.slot == slot)
+            if change.menu not in tasks:
+                row = players(d)[slot]
+                require(
+                    row["coins"] == change.coins
+                    and row["candy"] == [CANDY[c] for c in change.inventory]
+                )
+                self.change = None
+        if MOVING in tasks and turn < total:
+            addr = PLAYER + slot * 280
+            target = int.from_bytes(d.read(addr + 20, 2), "big")
+            if target in SHOPS:
+                row = players(d)[slot]
+                if can_shop(d, addr, row, self.models, turn, total):
+                    self.approach = addr
+        if SHOP_VISIT in tasks and not self.change:
+            self.shop(tasks, slot, turn, total)
+        if PRE_ROLL in tasks and DISCARD in tasks and not self.change:
+            require(PICKUP in tasks)
+            self.discard(tasks[PRE_ROLL], slot, turn, total)
         if PRE_ROLL in tasks and 0x8046D8D4 in tasks:
             self.candy(tasks[PRE_ROLL], slot, turn, total)
         if FORK in tasks and 0x8046E310 in tasks:
@@ -265,6 +342,124 @@ class BoardControl:
         self.seen.add(key)
         self.bid = Bid(key, slot, i, values[slot], amount)
         put(d, menu + 0x70, int(amount == 0))
+
+    def step(self):
+        """Let the shop create its menu even when COM would refuse entry."""
+        addr = self.approach
+        if addr is None:
+            self.d.step(2)
+            return
+        # The native CPU can silently walk past before the first menu frame.
+        # Only the approach to a shop uses the human entry check. Restore the
+        # COM bit before observation, saving, API calls or menu animation.
+        flag = self.d.read(addr, 1)[0]
+        require(flag & 0x20)
+        self.d.write(addr, bytes([flag & ~0x20]))
+        try:
+            self.d.step(2)
+        finally:
+            self.d.write(addr, bytes([self.d.read(addr, 1)[0] | 0x20]))
+
+    def shop(self, tasks, slot, turn, total):
+        d = self.d
+        rows = players(d)
+        me = rows[slot]
+        addr = PLAYER + slot * 280
+        if not can_shop(d, addr, me, self.models, turn, total):
+            return
+        require(me["space"] in SHOPS and SHOP_OPEN in tasks)
+        q = tasks[SHOP_OPEN]
+        require(tasks.get(0x80415D10) == q - 16)
+        obj = ptr(d, q - 8)
+        require(
+            word(d, obj) == 0x80598C1C + self.offset
+            and word(d, obj + 16) == 3
+            and word(d, ptr(d, obj + 24) + 0x70) == slot
+        )
+        stock = struct.unpack(">3I", d.read(ptr(d, obj + 12), 12))
+        held = [v for v in d.read(addr + 6, 3) if v != 255]
+        require(all(v in CANDY for v in held))
+        offers, options, actions = shop_options(stock, held, rows, slot)
+        steps = d.read(addr + 15, 1)[0]
+        key = self.visit(turn, me["name"], "shop", me["space"], steps)
+        require(key is not None)
+        choice = (
+            self.choose(
+                {
+                    "turn": turn,
+                    "turns": total,
+                    "player": me["name"],
+                    "playersInTurnOrder": rows,
+                    "hotels": hotels(d, rows),
+                    "decision": "shop",
+                    "at": me["space"],
+                    "stepsLeft": steps,
+                    "shopStock": offers,
+                    "shopOptions": options,
+                    "choices": [0, *actions],
+                }
+            )
+            if actions
+            else 0
+        )
+        price = 0
+        if choice:
+            index, price, drop = actions[choice]
+            if drop is not None:
+                # The COM checkout skips the human exchange menu. Compact
+                # exactly the selected slot before native payment and pickup.
+                held.remove(drop)
+                d.write(addr + 6, bytes(held) + b"\xff")
+            held.append(stock[index])
+            put(d, obj + 0x3C, index)
+        d.write(q + 8, bytes([int(bool(choice))]))
+        self.change = CandyChange(SHOP_VISIT, slot, me["coins"] - price, held)
+        self.seen.add(key)
+
+    def discard(self, q, slot, turn, total):
+        d = self.d
+        rows = players(d)
+        me = rows[slot]
+        if me["name"] not in self.models:
+            return
+        obj = ptr(d, q - 24)
+        require(word(d, obj) == 0x80595540 + self.offset and word(d, obj + 0xDC) == 4)
+        items = struct.unpack(">4I", d.read(ptr(d, obj + 0xD8), 16))
+        require(
+            me["space"] in (2, 22)
+            and all(v in CANDY for v in items)
+            and [CANDY[v] for v in items[1:]] == me["candy"]
+        )
+        choices = list(dict.fromkeys(items.index(v) for v in items))
+        steps = d.read(PLAYER + slot * 280 + 15, 1)[0]
+        key = self.visit(turn, me["name"], "discard", me["space"], steps)
+        require(key is not None)
+        index = (
+            self.choose(
+                {
+                    "turn": turn,
+                    "turns": total,
+                    "player": me["name"],
+                    "playersInTurnOrder": rows,
+                    "hotels": hotels(d, rows),
+                    "decision": "discard",
+                    "at": me["space"],
+                    "stepsLeft": steps,
+                    "newCandy": CANDY[items[0]],
+                    "choices": choices,
+                    "discardOptions": {str(i): CANDY[items[i]] for i in choices},
+                }
+            )
+            if len(choices) > 1
+            else 0
+        )
+        d.write(obj + 0xF8, struct.pack(">iiiB", index, items[index], index, 1))
+        kept = list(items[1:])
+        if index:
+            kept.pop(index - 1)
+            kept.append(items[0])
+        self.change = CandyChange(PICKUP, slot, me["coins"], kept)
+        self.seen.add(key)
 
     def board_view(self):
         face = special_space(self.d)
@@ -436,7 +631,11 @@ For candy, 0 means roll normally. Otherwise choose one entry in candyOptions.
 Twice and Thrice roll two and three dice. Slowgo rolls 1-5. Springo jumps
 to another player, Cashzap halves a rival's coins, Vampire takes coins
 from rivals. These three use CPU darts. Bitsize earns 3 per space.
-Bowlo takes 10 from each rival passed. The CPU shops for you.
+Bowlo takes 10 from each rival passed. For shop, 0 skips the shop. Otherwise
+choose a shopOptions entry to pay its price for that Candy. With a full bag
+the same choice discards the named held Candy. For discard, a free pickup
+would overflow your bag. Choose the Candy to discard from discardOptions.
+0 declines the new Candy. Positive choices discard a held Candy instead.
 Board rows are [space ID,x,z,type,exits]. Path nodes and passing hotels and
 shops and Candy pickups cost no die steps. Lucky 20 takes you to the
 west lucky hotel via 274 and lucky 21 to the east via 275 on landing only.
@@ -452,6 +651,66 @@ Return a brief complete first-person move and a public reason for viewers.
 Keep each under 65 characters. No private reasoning. Use only public facts."""
 
 
+_IDENTITY = re.compile(
+    r"\b(?:gpt|" + "|".join(map(re.escape, NAMES)) + r")\b", re.IGNORECASE
+)
+
+
+def api_observations(public, history):
+    """Keep viewer labels in the studio. Identify players only by character here."""
+    rows = public["playersInTurnOrder"]
+    characters = {p["name"]: p["character"] for p in rows}
+    require(
+        len(rows) == len(characters) == 4
+        and set(characters.values()) == set(CHARACTERS)
+    )
+    data = {
+        k: public[k]
+        for k in (
+            "turn",
+            "turns",
+            "decision",
+            "at",
+            "choices",
+            "stepsLeft",
+            "candyOptions",
+            "shopStock",
+            "shopOptions",
+            "discardOptions",
+            "newCandy",
+            "dkBowser",
+            "board",
+        )
+        if k in public
+    }
+    data["player"] = characters[public["player"]]
+    data["playersInTurnOrder"] = [
+        {k: p[k] for k in ("character", "space", "coins", "stars", "candy")}
+        for p in rows
+    ]
+    data["hotels"] = []
+    for hotel in public["hotels"]:
+        entry = {
+            k: hotel[k]
+            for k in ("location", "space", "luckySpace", "total", "locked", "value")
+        }
+        entry["owner"] = characters[hotel["owner"]] if hotel["owner"] else None
+        entry["invested"] = {
+            characters[name]: coins for name, coins in hotel["invested"].items()
+        }
+        data["hotels"].append(entry)
+
+    # Older saves can quote a broadcast name in either half of a spoken line.
+    # Keep the actual choice even when we have to omit its commentary.
+    data["yourPreviousDecisions"] = []
+    for event in history[-24:]:
+        decision = {k: event[k] for k in ("turn", "decision", "at", "choice")}
+        if not any(_IDENTITY.search(event[k]) for k in ("move", "reason")):
+            decision.update(move=event["move"], reason=event["reason"])
+        data["yourPreviousDecisions"].append(decision)
+    return data
+
+
 def decide(profile, public, history, send=api_request):
     properties = {
         "choice": {"type": "integer", "enum": public["choices"]},
@@ -464,13 +723,14 @@ def decide(profile, public, history, send=api_request):
         "required": list(properties),
         "additionalProperties": False,
     }
-    data = dict(public, yourPreviousDecisions=history[-24:])
+    data = api_observations(public, history)
     result = send(
         profile.key,
         {
             "model": profile.model,
             "store": False,
-            "instructions": RULES,
+            "instructions": RULES
+            + "\nUse character names for player, hotel owners and investments.",
             "max_output_tokens": 1600,
             "input": json.dumps(data, separators=(",", ":")),
             "text": {
@@ -621,7 +881,7 @@ class SingleSeat:
             if word(self.d, SCENE) == 1:
                 self.finished = self.awards.advance(self.d)
             else:
-                self.d.step(2)
+                self.control.step()
         if self.finished:
             return {
                 "finished": True,
