@@ -30,8 +30,11 @@ from party.tycoon import (
     decide,
     hotels,
     legal_bids,
+    opponent_moves,
     players,
+    public_move,
     round_snapshot,
+    selected_candy,
     shop_options,
     strategy_note,
 )
@@ -659,6 +662,100 @@ class TestTycoon(unittest.TestCase):
         for plan in ("Target Sol", "gpt-6.2", None, "x" * 200):
             self.assertEqual(strategy_note(plan), "")
 
+    def test_two_completed_rounds_of_game_actions_only(self):
+        rows = players(self.d)
+        history = {n: [] for n in NAMES}
+
+        def add(name, turn, kind, at, choice, **details):
+            history[name].append(
+                {
+                    "turn": turn,
+                    "decision": kind,
+                    "at": at,
+                    "choice": choice,
+                    "move": "Save Slowgo to beat Luna.",
+                    "reason": "Secret reason",
+                    "plan": "Private note",
+                    "model": "gpt-example",
+                    **details,
+                }
+            )
+
+        add("Astra", 1, "invest", "center", 99)
+        add("Luna", 2, "route", 35, 93)
+        add("Sol", 2, "candy", 8, 0)
+        add("Sol", 2, "invest", "west lucky", 4)
+        add("Sol", 2, "invest", "west lucky", 0)
+        add("Astra", 2, "route", 65, 85)
+        add("Terra", 3, "candy", 49, 11)
+        add("Astra", 3, "shop", 40, 0)
+        add("Sol", 4, "candy", 15, 14)
+        add("Astra", 5, "invest", "center", 55)
+        # Exercise saved JSON with a reordered cast and a rewind.
+        history = json.loads(json.dumps(history))
+        moves = opponent_moves(4, "Luna", rows, history)
+        self.assertEqual(
+            moves,
+            {
+                "2": {
+                    "Luigi": ["roll", "invest 4 at west lucky", "pass at west lucky"],
+                    "Mario": ["route 65 to 85"],
+                },
+                "3": {"Peach": ["Slowgo 1"], "Mario": ["skip shop 40"]},
+            },
+        )
+        self.assertEqual(list(moves["2"]), ["Luigi", "Mario"])
+        self.assertEqual(opponent_moves(1, "Luna", rows, history), {})
+        self.assertEqual(
+            opponent_moves(2, "Luna", rows, history),
+            {"1": {"Mario": ["invest 99 at center"]}},
+        )
+        self.assertEqual(
+            opponent_moves(6, "Luna", rows, history)["4"], {"Luigi": ["Slowgo 4"]}
+        )
+
+    def test_only_selected_menu_items_become_opponent_moves(self):
+        def display(kind, choice, **fields):
+            p = {"decision": kind, **fields}
+            return public_move(
+                {
+                    "at": 40,
+                    "decision": kind,
+                    "choice": choice,
+                    **selected_candy(p, choice),
+                }
+            )
+
+        self.assertEqual(
+            display("candy", 2, candyOptions={"1": "Springo", "2": "Twice"}),
+            "use Twice",
+        )
+        self.assertEqual(
+            display(
+                "shop",
+                1,
+                shopOptions={
+                    "1": {"candy": "Slowgo", "price": 10, "discard": "Bowlo"},
+                    "2": {"candy": "Thrice", "price": 15, "discard": "Springo"},
+                },
+            ),
+            "buy Slowgo for 10 at 40, discard Bowlo",
+        )
+        self.assertEqual(
+            display("discard", 2, newCandy="Thrice", discardOptions={"2": "Vampire"}),
+            "replace Vampire with Thrice",
+        )
+        self.assertEqual(
+            display("discard", 0, newCandy="Twice", discardOptions={"0": "Twice"}),
+            "decline Twice",
+        )
+        old = {"at": 92, "decision": "shop", "choice": 1, "move": "Target Sol."}
+        self.assertEqual(public_move(old), "buy Candy at 92")
+        self.assertEqual(
+            public_move({**old, "candy": "Secret plan", "discard": "Sol"}),
+            "buy Candy at 92",
+        )
+
     def test_api_enum_and_isolated_context(self):
         def reply(v):
             return {
@@ -723,10 +820,11 @@ class TestTycoon(unittest.TestCase):
         s = Mock()
         s.api = {"Luna": Mock()}
         s.history = {"Luna": []}
+        s.turn = 1
         s.encoder = None
         with patch("party.wii_studio.decide", side_effect=TimeoutError) as api:
             with self.assertRaises(Waiting):
-                Studio.ask(s, {"player": "Luna"})
+                Studio.ask(s, {"player": "Luna", "playersInTurnOrder": players(self.d)})
             api.assert_called_once()
         self.assertTrue(s.error)
         s.d.step.assert_not_called()

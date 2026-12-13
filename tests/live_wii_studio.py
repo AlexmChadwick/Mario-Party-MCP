@@ -49,6 +49,18 @@ def run(root, turns):
         name = NAMES[CHARACTERS.index(character)]
         assert request["model"] == name and all(h["move"] == character for h in history)
         assert public["yourPlan"] == (f"Plan for {character}" if history else "")
+        for turn, opponents in public["recentOpponentMoves"].items():
+            assert 1 <= public["turn"] - int(turn) <= 2
+            assert set(opponents) <= set(CHARACTERS) - {character}
+            assert "Plan for" not in str(opponents) and "Test move." not in str(
+                opponents
+            )
+        for turn, other, _, _ in calls:
+            if name != other and 1 <= public["turn"] - turn <= 2:
+                assert (
+                    CHARACTERS[NAMES.index(other)]
+                    in public["recentOpponentMoves"][str(turn)]
+                )
         assert all("plan" not in entry for entry in history)
         assert [s["afterTurn"] for s in public["recentRounds"]] == list(
             range(max(1, public["turn"] - 5), public["turn"])

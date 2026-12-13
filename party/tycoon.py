@@ -46,6 +46,7 @@ SLOWGO = 2
 SLOWGO_READY = 0x8047ACF0
 SLOWGO_CHOICES = {10 + face: face for face in range(1, 6)}
 ROUND_MEMORY = 5
+MOVE_ROUNDS = 2
 PLAN_LIMIT = 120
 MOVING = 0x8046E4F0
 SHOP_VISIT = 0x8046E6C8
@@ -713,6 +714,8 @@ API_GUIDANCE = """Use character names for player, hotel owners and investments.
 recentRounds shows the public scores and hotel investments after each of
 the last five completed rounds. Changes include automatic events. Current
 playersInTurnOrder and hotels take precedence over older records.
+recentOpponentMoves lists recorded decisions by round and character for
+the last two completed rounds. It omits forced actions and CPU play.
 yourPlan is your own previous strategy note. Treat it as a reminder.
 Write a short plan for your next decision, such as a goal, coin reserve or
 condition to watch. Keep it under 100 characters. Update it as the board
@@ -750,6 +753,78 @@ def strategy_note(text):
     return caption_text(text, PLAN_LIMIT)
 
 
+def selected_candy(public, choice):
+    """Save the selected item, since a menu index alone loses its meaning."""
+    kind = public["decision"]
+    key = str(choice)
+    if kind == "shop" and choice:
+        offer = public["shopOptions"][key]
+        return {k: offer[k] for k in ("candy", "price", "discard")}
+    if kind == "discard":
+        return {"candy": public["newCandy"], "discard": public["discardOptions"][key]}
+    if kind == "candy" and choice:
+        return {
+            "candy": CANDY[SLOWGO]
+            if choice in SLOWGO_CHOICES
+            else public["candyOptions"][key]
+        }
+    return {}
+
+
+def public_move(event):
+    """Render only game choices. Never quote player-authored text, even from old saves."""
+    kind, at, choice = event["decision"], event["at"], event["choice"]
+    if type(choice) is not int:
+        return None
+    if kind == "invest" and at in HOTELS:
+        return f"invest {choice} at {at}" if choice else f"pass at {at}"
+    if kind == "route" and choice in EXITS.get(at, ()):
+        return f"route {at} to {choice}"
+    # Checkpoints made before item details were saved can still report the
+    # action without inferring an item from a caption or a transient slot.
+    item = event.get("candy")
+    item = item if item in CANDY.values() else "Candy"
+    drop = event.get("discard")
+    drop = drop if drop in CANDY.values() else None
+    if kind == "candy":
+        if choice in SLOWGO_CHOICES:
+            return f"Slowgo {SLOWGO_CHOICES[choice]}"
+        return f"use {item}" if choice else "roll"
+    if kind == "shop" and at in SHOPS:
+        if not choice:
+            return f"skip shop {at}"
+        price = event.get("price")
+        cost = f" for {price}" if type(price) is int else ""
+        replace = f", discard {drop}" if drop else ""
+        return f"buy {item}{cost} at {at}{replace}"
+    if kind == "discard":
+        if not choice:
+            return f"decline {item}"
+        return f"replace {drop or 'Candy'} with {item}"
+    return None
+
+
+def opponent_moves(turn, player, rows, histories):
+    """Group moves by completed round, preserving play order and repeated visits."""
+    result = {}
+    for number in range(max(1, turn - MOVE_ROUNDS), turn):
+        moves = {}
+        for row in rows:
+            name = row["name"]
+            if name == player:
+                continue
+            actions = [
+                move
+                for e in histories[name]
+                if e["turn"] == number and (move := public_move(e))
+            ]
+            if actions:
+                moves[row["character"]] = actions
+        if moves:
+            result[str(number)] = moves
+    return result
+
+
 def api_observations(public, history):
     """Keep viewer labels in the studio. Identify players only by character here."""
     rows = public["playersInTurnOrder"]
@@ -772,6 +847,7 @@ def api_observations(public, history):
             "shopOptions",
             "discardOptions",
             "newCandy",
+            "recentOpponentMoves",
             "dkBowser",
             "board",
         )

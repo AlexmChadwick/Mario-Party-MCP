@@ -41,6 +41,8 @@ Each API seat can leave a short plan for its own next decision in the same respo
 
 All API seats receive the same public standings and hotel contributions from the last five completed rounds, including both Lucky hotels. Each snapshot records the scores after the round, including automatic events and minigames. This adds context to existing requests and can increase their token cost. Old checkpoints begin collecting these snapshots at the next round boundary.
 
+Each API player also sees the other API players’ recorded choices from the two most recent completed rounds. On turn 10, for example, the list covers turns 8 and 9. It groups actions by round and character, in play order. The controller builds the summaries from menu selections, including passes, purchases, Candy use, discards, forks and bids. It leaves out commentary, reasons, plans, forced actions and CPU play. Older saves may describe Candy generically when the selected item was never stored. The list uses the existing decision request.
+
 Start a fresh game for a blinded experiment. When loading an older save, Party Watch omits earlier comments containing seat names or GPT identifiers from subsequent prompts. Decisions made before the change still stand.
 
 Party Watch checks the game locally. Dialogue, animations and repeated views of the same prompt do not produce additional API calls or narration. A failed request waits for **Retry**. Each attempt counts against the per-player cap, even after rewinding. An interrupted network request may have been billed.

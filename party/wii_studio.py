@@ -37,8 +37,10 @@ from .tycoon import (
     SlowgoRoll,
     decide,
     hotels,
+    opponent_moves,
     players,
     round_snapshot,
+    selected_candy,
     special_space,
     word,
 )
@@ -258,7 +260,13 @@ class Studio:
         self.choosing = True
         self.emit()
         try:
-            context = {**public, "recentRounds": self.recent_rounds}
+            context = {
+                **public,
+                "recentRounds": self.recent_rounds,
+                "recentOpponentMoves": opponent_moves(
+                    self.turn, name, public["playersInTurnOrder"], self.history
+                ),
+            }
             action = decide(self.api[name], context, self.history[name])
         except (OSError, ValueError, http.client.HTTPException) as exc:
             self.error = decision_failure(exc)
@@ -266,7 +274,13 @@ class Studio:
         finally:
             self.choosing = False
         self.history[name].append(
-            dict(turn=self.turn, decision=public["decision"], at=public["at"], **action)
+            dict(
+                turn=self.turn,
+                decision=public["decision"],
+                at=public["at"],
+                **selected_candy(public, action["choice"]),
+                **action,
+            )
         )
         self.thoughts[name] = {
             "turn": self.turn,
