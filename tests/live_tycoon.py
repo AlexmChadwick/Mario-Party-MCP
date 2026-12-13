@@ -209,6 +209,44 @@ def lucky(d):
             print(h, flush=True)
 
 
+def slowgo(d):
+    """Check every target, duplicate copies, delayed hit and checkpoint reload."""
+    state = opening(d)
+    for face in range(1, 6):
+        d.load_file(state)
+        d.step(4)
+        inventory = [4, 2, 2] if face % 2 else [2, 1, 0]
+        d.write(PLAYER + 6, bytes(inventory))
+        calls = []
+
+        def pick(p, face=face, calls=calls):
+            calls.append(p["decision"])
+            assert p["decision"] == "candy" and 0 in p["choices"]
+            assert p["candyOptions"][str(10 + face)] == f"Slowgo: roll {face}"
+            return 10 + face
+
+        control = BoardControl(d, NAMES, pick)
+        reloaded = False
+        for _ in range(1200):
+            control.tick()
+            if calls and not control.slowgo:
+                break
+            if control.slowgo and not reloaded and control.slowgo.aimed == (face == 5):
+                saved = state.with_name("target.sav")
+                d.save_file(saved)
+                d.load_file(saved)
+                d.step(1)
+                reloaded = True
+            control.step()
+        else:
+            raise AssertionError("Slowgo stalled")
+        inventory.remove(2)
+        assert calls == ["candy"] and reloaded
+        assert d.read(PLAYER + 15, 1)[0] == face
+        assert d.read(PLAYER + 6, 3) == bytes(inventory + [255])
+        print("Slowgo hit", face, "calls", calls, flush=True)
+
+
 def darts(d):
     state = opening(d)
     # Check the selected slot at the start of movement, before the board
@@ -216,7 +254,7 @@ def darts(d):
     for inventory, slot in [
         ([0, 1, 2], 0),
         ([0, 1, 2], 2),
-        ([0, 1, 2], 3),
+        ([0, 1, 4], 3),
         ([4, 4, 5], 3),
         ([1, 0, 7], 1),
         ([7], 1),
@@ -335,6 +373,7 @@ if __name__ == "__main__":
     group.add_argument("--darts", action="store_true")
     group.add_argument("--events", action="store_true")
     group.add_argument("--shops", action="store_true")
+    group.add_argument("--slowgo", action="store_true")
     group.add_argument("--lucky", action="store_true")
     args = parser.parse_args()
     with Dolphin() as game:
@@ -342,6 +381,8 @@ if __name__ == "__main__":
             events(game)
         elif args.shops:
             shops(game)
+        elif args.slowgo:
+            slowgo(game)
         elif args.lucky:
             lucky(game)
         elif args.darts:

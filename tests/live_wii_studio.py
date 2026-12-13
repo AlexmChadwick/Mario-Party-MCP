@@ -48,6 +48,11 @@ def run(root, turns):
         character = public["player"]
         name = NAMES[CHARACTERS.index(character)]
         assert request["model"] == name and all(h["move"] == character for h in history)
+        assert public["yourPlan"] == (f"Plan for {character}" if history else "")
+        assert all("plan" not in entry for entry in history)
+        assert [s["afterTurn"] for s in public["recentRounds"]] == list(
+            range(max(1, public["turn"] - 5), public["turn"])
+        )
         assert all(alias not in request["input"] for alias in NAMES)
         assert len(public["hotels"]) == 7 and len(public["board"]) == 118
         assert public["dkBowser"] in ("DK", "Bowser")
@@ -69,7 +74,12 @@ def run(root, turns):
             index = 1
         elif public["decision"] == "route":
             index = public["turn"] % 2
-        action = {"choice": choices[index], "move": character, "reason": "Test move."}
+        action = {
+            "choice": choices[index],
+            "move": character,
+            "reason": "Test move.",
+            "plan": f"Plan for {character}",
+        }
         print("Decision", key, action["choice"], flush=True)
         content = [{"type": "output_text", "text": json.dumps(action)}]
         return {
@@ -155,6 +165,8 @@ def run(root, turns):
             assert recovered.paused and recovered.completed == t
             assert recovered.finished == (turns != 2 and t == turns)
             assert recovered.attempts == session.attempts
+            assert recovered.recent_rounds == json.loads(info)["recentRounds"]
+            assert recovered.thoughts == json.loads(info)["thoughts"]
             for name in NAMES:
                 assert recovered.history[name] == [
                     h for h in session.history[name] if h["turn"] <= t

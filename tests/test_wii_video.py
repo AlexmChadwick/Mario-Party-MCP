@@ -5,7 +5,7 @@ import unittest
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -24,6 +24,48 @@ def source(widescreen):
 
 
 class WiiVideo(unittest.TestCase):
+    def test_strategy_note_never_reaches_captions_or_recorded_sidebar(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            d = Mock()
+            d.image.return_value = source(False)
+            enc = Mock(width=1280, cues=root / "Moves.jsonl", frames=30)
+            state = SimpleNamespace(
+                preview=root / "frame.jpg",
+                widescreen=False,
+                d=d,
+                encoder=enc,
+                turn=7,
+                total=50,
+                active="Astra",
+                awards=SimpleNamespace(frames=0),
+                api={"Astra": SimpleNamespace(model="local-test")},
+                scores=[
+                    {
+                        "name": "Astra",
+                        "character": "Mario",
+                        "port": 1,
+                        "stars": 2,
+                        "coins": 23,
+                    }
+                ],
+                thoughts={
+                    "Astra": {
+                        "turn": 7,
+                        "move": "Roll.",
+                        "reason": "Save coins.",
+                        "plan": "Target the center.",
+                    }
+                },
+            )
+            with patch(
+                "party.wii_studio.sidebar", return_value=Image.new("RGB", (320, 720))
+            ) as render:
+                Studio.render(state, publication=True)
+            for text in [enc.cues.read_text(), str(render.call_args)]:
+                self.assertIn("Save coins.", text)
+                self.assertNotIn("Target the center.", text)
+
     def test_gameplay_is_square_pixel_and_borderless(self):
         for wide in (False, True):
             picture = game_picture(source(wide), widescreen=wide)

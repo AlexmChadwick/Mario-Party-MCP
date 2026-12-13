@@ -462,7 +462,7 @@ struct Setup: View {
           }
           Spacer(minLength: 2)
           if match.game == 8 {
-            Label("Wii  •  CPU timing for all four players", systemImage: "gamecontroller.fill")
+            Label("Wii  •  Models can aim Slowgo (1–5)", systemImage: "gamecontroller.fill")
               .font(roundFont(14)).foregroundStyle(Color.ink)
           } else {
             HStack {
@@ -480,7 +480,9 @@ struct Setup: View {
             Spacer()
             Toggle("", isOn: $match.sidebar).labelsHidden().toggleStyle(.switch).controlSize(.small)
           }.help(
-            "Show each model’s latest public move and reason. Native CPUs provide no commentary."
+            match.game == 8
+              ? "Show moves, reasons and private plans. Plans stay out of recordings and other players’ prompts."
+              : "Show each model’s latest public move and reason. Native CPUs provide no commentary."
           ).padding(.top, 4)
           HStack {
             Label("API calls per player", systemImage: "number.circle.fill").font(roundFont(14))
@@ -542,7 +544,7 @@ struct Setup: View {
           (match.isTest
             ? "Play stops after two rounds. Each turn can take multiple requests. " : "")
             + (match.game == 8
-              ? "Each API player has a limit of \(match.limit) paid calls. Models choose investments, routes, purchases, Candy use and discards. Failed requests wait for a manual retry."
+              ? "Each API player has a limit of \(match.limit) paid calls. Models choose investments, routes, purchases, Candy use, discards and Slowgo numbers. Failed requests wait for a manual retry."
               : "OpenAI API players (\(match.apiCount)) can use up to \(match.limit) paid requests each, including up to five retries per failed move. Codex threads (\(match.codexCount)) consume Codex usage when they wake. Play begins when all seats are filled.")
         )
       }
@@ -556,7 +558,7 @@ struct Setup: View {
       if match.seats.contains(where: { $0.kind == .open || $0.kind == .codex }) {
         return "Switch open seats and Codex threads to API or CPU."
       }
-      return "\(match.turns) rounds  •  \(match.apiCount) API players  •  CPU timing for all"
+      return "\(match.turns) rounds  •  \(match.apiCount) API players  •  CPU darts and minigames"
     }
     if match.isTest {
       if match.record.contains(.share) && match.seats.allSatisfy({ $0.kind == .cpu }) {

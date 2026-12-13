@@ -84,6 +84,7 @@ struct Player: Decodable {
 }
 struct Thought: Decodable {
   let move, reason: String
+  let plan: String?
   let turn: Int
 }
 struct Hotel: Decodable {

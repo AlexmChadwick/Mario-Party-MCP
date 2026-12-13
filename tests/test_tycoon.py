@@ -21,15 +21,19 @@ from party.tycoon import (
     SHOP_OPEN,
     SHOP_VISIT,
     SLIDER,
+    SLOWGO_READY,
     BoardControl,
     Mismatch,
     SingleSeat,
+    SlowgoRoll,
     api_observations,
     decide,
     hotels,
     legal_bids,
     players,
+    round_snapshot,
     shop_options,
+    strategy_note,
 )
 from party.wii_studio import Studio, Waiting
 
@@ -434,6 +438,58 @@ class TestTycoon(unittest.TestCase):
         self.assertEqual(self.ask.call_args.args[0]["candyOptions"], {"1": "Springo"})
         self.assertEqual(d.read(menu + 0xF8, 13), struct.pack(">iiiB", 0, 4, 0, 1))
 
+    def test_one_candy_call_includes_all_slowgo_targets_and_an_ordinary_roll(self):
+        d = self.d
+        q, menu = 0x90100000, 0x90200000
+        d.stack = {PRE_ROLL: q, 0x8046D8D4: q}
+        d.write(PLAYER + 6, bytes([4, 2, 2]))
+        d.write(PLAYER + 15, b"\xff")
+        d.set(q - 24, menu)
+        d.set(menu, 0x80595620)
+        d.set(menu + 0xDC, 3)
+        d.set(menu + 0xD8, q + 256)
+        d.write(q + 256, struct.pack(">III", 4, 2, 2))
+        self.ask.return_value = 13
+        self.ticks()
+        public = self.ask.call_args.args[0]
+        self.assertEqual(public["choices"], [0, 1, 11, 12, 13, 14, 15])
+        self.assertEqual(public["candyOptions"]["13"], "Slowgo: roll 3")
+        self.assertEqual(d.read(menu + 0xF8, 13), struct.pack(">iiiB", 1, 2, 1, 1))
+        self.assertEqual(self.ctrl.slowgo, SlowgoRoll(4, 0, 3))
+        self.ask.assert_called_once()
+
+    def test_target_only_sets_timing_and_checks_actual_result(self):
+        d = self.d
+        q, die, actor = 0x90100000, 0x90200000, 0x90300000
+        d.stack = {SLOWGO_READY: q, 0x8047AA38: q + 0x200}
+        d.write(PLAYER + 15, b"\xff")
+        d.write(PLAYER + 26, b"\0\x02")
+        d.set(q + 0x118, die)
+        d.set(q + 0x158, actor)
+        d.set(q + 0x154, 3)
+        d.set(q + 0x11C, 5)
+        d.set(die, 0x80592940)
+        d.set(die + 0x34, actor)
+        d.set(die + 0x2C, 5)
+        self.ticks()
+        self.assertEqual(d.read(die + 0x2C, 4), struct.pack(">I", 5))
+        self.ctrl.slowgo = SlowgoRoll(4, 0, 1)
+        d.set(actor + 0x70, 1)
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        d.set(actor + 0x70, 0)
+        self.ticks()
+        self.assertEqual(d.read(die + 0x2C, 4), struct.pack(">I", 1))
+        self.assertEqual(d.read(PLAYER + 15, 1), b"\xff")
+        d.stack = {}
+        d.write(PLAYER + 15, b"\x02")
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        d.write(PLAYER + 15, b"\x01")
+        self.ticks(1)
+        self.assertIsNone(self.ctrl.slowgo)
+        self.ask.assert_not_called()
+
     def test_unexpected_investment_slider_stops_model_seats_only(self):
         self.d.stack = {SLIDER: 0x90100000}
         with self.assertRaises(Mismatch):
@@ -562,6 +618,47 @@ class TestTycoon(unittest.TestCase):
         for label in (*NAMES, "gpt", "port", "models"):
             self.assertNotIn(label.lower(), json.dumps(data).lower())
 
+    def test_public_memory_uses_only_completed_rounds_and_latest_personal_plan(self):
+        rows = players(self.d)
+        self.d.write(SYSTEM + 0x64, bytes([0, 0, 7, 0, 1, 2, 3, 4]))
+        ledger = hotels(self.d, rows)
+        rounds = [round_snapshot(t, rows, ledger) for t in range(1, 8)]
+        for r in rounds:
+            r["futureRoll"] = 5
+            r["scores"]["Daisy"]["plan"] = "Secret"
+        public = {
+            "player": "Luna",
+            "playersInTurnOrder": rows,
+            "hotels": ledger,
+            "turn": 8,
+            "recentRounds": rounds,
+        }
+        event = {
+            "turn": 6,
+            "decision": "candy",
+            "at": 49,
+            "choice": 11,
+            "move": "Roll one.",
+            "reason": "Lucky space ahead.",
+        }
+        history = [dict(event, plan="Old idea"), dict(event, plan="Keep 25 coins.")]
+        data = api_observations(public, history)
+        self.assertEqual(data["yourPlan"], "Keep 25 coins.")
+        self.assertEqual(
+            [r["afterTurn"] for r in data["recentRounds"]], [3, 4, 5, 6, 7]
+        )
+        self.assertEqual(data["recentRounds"][-1]["invested"]["west lucky"]["Luigi"], 7)
+        for forbidden in ("Secret", "futureRoll", "Old idea", *NAMES):
+            self.assertNotIn(forbidden, json.dumps(data))
+        public["turn"] = 7
+        history.append(dict(event, plan=""))
+        self.assertEqual(api_observations(public, history)["yourPlan"], "")
+        self.assertEqual(
+            api_observations(public, [])["recentRounds"][-1]["afterTurn"], 6
+        )
+        for plan in ("Target Sol", "gpt-6.2", None, "x" * 200):
+            self.assertEqual(strategy_note(plan), "")
+
     def test_api_enum_and_isolated_context(self):
         def reply(v):
             return {
@@ -616,7 +713,7 @@ class TestTycoon(unittest.TestCase):
                 data["yourPreviousDecisions"][0]["move"], f"I'm {character}."
             )
             props = payload["text"]["format"]["schema"]["properties"]
-            self.assertEqual(set(props), {"choice", "move", "reason"})
+            self.assertEqual(set(props), {"choice", "move", "reason", "plan"})
             self.assertEqual(props["choice"]["enum"], [0, 3])
         for v in [True, "3", 5, -1]:
             with self.assertRaises(DecisionError):

@@ -42,6 +42,11 @@ CANDY = {
     9: "Bowlo",
 }
 PRE_ROLL = 0x804DDD54
+SLOWGO = 2
+SLOWGO_READY = 0x8047ACF0
+SLOWGO_CHOICES = {10 + face: face for face in range(1, 6)}
+ROUND_MEMORY = 5
+PLAN_LIMIT = 120
 MOVING = 0x8046E4F0
 SHOP_VISIT = 0x8046E6C8
 SHOP_OPEN = 0x8054E4F0
@@ -178,6 +183,14 @@ class Bid:
 
 
 @dataclass
+class SlowgoRoll:
+    turn: int
+    slot: int
+    face: int
+    aimed: bool = False
+
+
+@dataclass
 class CandyChange:
     menu: int
     slot: int
@@ -228,6 +241,7 @@ class BoardControl:
         self.ask = ask
         self.seen = set()
         self.bid = None
+        self.slowgo = None
         self.change = None
         self.approach = None
         self.map = None
@@ -250,18 +264,20 @@ class BoardControl:
         d = self.d
         self.approach = None
         if word(d, SCENE) != BOARD:
-            require(self.bid is None and self.change is None)
+            require(self.bid is None and self.change is None and self.slowgo is None)
             self.current = None
             return
         turn, total, _, _, board, _, slot = d.read(SYSTEM + 12, 7)
         if slot > 3 or turn > total:
-            require(self.bid is None and self.change is None)
+            require(self.bid is None and self.change is None and self.slowgo is None)
             self.current = None
             return
         require(board == 4)
         base, stack = d.tasks()
         self.offset = board_offset(base)
         tasks = {pc - self.offset: sp for pc, sp in stack.items()}
+        if self.slowgo:
+            self.aim_slowgo(tasks, turn, slot)
         if self.change:
             change = self.change
             require(change.slot == slot)
@@ -479,6 +495,37 @@ class BoardControl:
         require(type(answer) is int and answer in public["choices"])
         return answer
 
+    def aim_slowgo(self, tasks, turn, slot):
+        """Give the native Slowgo timing routine its target before the hit."""
+        d, roll = self.d, self.slowgo
+        require((roll.turn, roll.slot) == (turn, slot) and 1 <= roll.face <= 5)
+        addr = PLAYER + slot * 280
+        steps = d.read(addr + 15, 1)[0]
+        if steps != 255:
+            require(roll.aimed and steps == roll.face)
+            self.slowgo = None
+            return
+        if roll.aimed or SLOWGO_READY not in tasks:
+            return
+        q = tasks[SLOWGO_READY]
+        # Check the five-face die, its owner and the active transformation.
+        # +0x2c controls how long COM waits for the desired face. Leave the
+        # spinning face, randomness, die result and movement entirely to Wii.
+        die = ptr(d, q + 0x118)
+        actor = ptr(d, q + 0x158)
+        require(
+            tasks.get(0x8047AA38) == q + 0x200
+            and word(d, q + 0x154) == 3
+            and word(d, q + 0x11C) == 5
+            and word(d, die) == 0x80592940 + self.offset
+            and word(d, die + 0x34) == actor
+            and word(d, actor + 0x70) == slot
+            and d.read(addr + 26, 2) == bytes([0, SLOWGO])
+            and players(d)[slot]["name"] in self.models
+        )
+        put(d, die + 0x2C, roll.face)
+        roll.aimed = True
+
     def candy(self, q, slot, turn, total):
         d = self.d
         rows = players(d)
@@ -497,8 +544,14 @@ class BoardControl:
         )
         ids = ptr(d, menu + 0xD8)
         require([word(d, ids + 4 * i) for i in range(len(inventory))] == inventory)
-        # One choice per distinct Candy. The controller exposes no target or timing inputs.
-        options = {str(inventory.index(c) + 1): CANDY[c] for c in inventory}
+        # Fold aiming into the same decision. Never offer an unaimed Slowgo.
+        options = {
+            str(inventory.index(c) + 1): CANDY[c] for c in inventory if c != SLOWGO
+        }
+        if SLOWGO in inventory:
+            options.update(
+                {str(k): f"Slowgo: roll {face}" for k, face in SLOWGO_CHOICES.items()}
+            )
         public = {
             "turn": turn,
             "turns": total,
@@ -512,7 +565,11 @@ class BoardControl:
         }
         choice = self.choose(public)
         self.seen.add(key)
-        index = choice - 1
+        if choice in SLOWGO_CHOICES:
+            index = inventory.index(SLOWGO)
+            self.slowgo = SlowgoRoll(turn, slot, SLOWGO_CHOICES[choice])
+        else:
+            index = choice - 1
         item = inventory[index] if choice else -1
         d.write(
             menu + 0xF8, struct.pack(">iiiB", index, item, index, int(bool(choice)))
@@ -628,7 +685,10 @@ At 20 total coins a normal hotel is worth two stars, at 50 three. Lucky hotels
 are always worth three. Ties in positive contributions are forbidden. Investing
 can increase another owner's stars. For route, choose the next space ID.
 For candy, 0 means roll normally. Otherwise choose one entry in candyOptions.
-Twice and Thrice roll two and three dice. Slowgo rolls 1-5. Springo jumps
+Twice and Thrice roll two and three dice. Slowgo lets you choose exactly
+1 to 5 spaces in this same decision. Keys 11 through 15 mean roll 1 through 5
+respectively. Count landing spaces from your current position and state your
+chosen number in your move when using Slowgo. Springo jumps
 to another player, Cashzap halves a rival's coins, Vampire takes coins
 from rivals. These three use CPU darts. Bitsize earns 3 per space.
 Bowlo takes 10 from each rival passed. For shop, 0 skips the shop. Otherwise
@@ -646,14 +706,48 @@ Landing on either switches both. DK invests 20 or 30 for the player. Bowser
 takes up to 10 from each investor in one hotel. Bonus stars may affect results.
 On landing, a crane awards coins, a taxi takes you near a hotel, and Bandit
 may steal coins for you from another investor. Koopa Booth is a CPU dart game.
-CPU handles all timing, dice, darts and minigames. Future events are unknown.
+CPU handles timing, ordinary rolls, darts and minigames. Future events are unknown."""
+
+
+API_GUIDANCE = """Use character names for player, hotel owners and investments.
+recentRounds shows the public scores and hotel investments after each of
+the last five completed rounds. Changes include automatic events. Current
+playersInTurnOrder and hotels take precedence over older records.
+yourPlan is your own previous strategy note. Treat it as a reminder.
+Write a short plan for your next decision, such as a goal, coin reserve or
+condition to watch. Keep it under 100 characters. Update it as the board
+changes or return an empty string to clear it. Only you and the spectator
+see this note. Use character names and observable facts. No private reasoning.
 Return a brief complete first-person move and a public reason for viewers.
-Keep each under 65 characters. No private reasoning. Use only public facts."""
+Keep move and reason each under 65 characters. Use only public facts."""
 
 
 _IDENTITY = re.compile(
     r"\b(?:gpt|" + "|".join(map(re.escape, NAMES)) + r")\b", re.IGNORECASE
 )
+
+
+def round_snapshot(turn, rows, ledger):
+    """Public standings at a round boundary. No API text or internal state."""
+    characters = {p["name"]: p["character"] for p in rows}
+    return {
+        "afterTurn": turn,
+        "scores": {
+            p["character"]: {"stars": p["stars"], "coins": p["coins"]} for p in rows
+        },
+        "invested": {
+            h["location"]: {
+                characters[name]: coins for name, coins in h["invested"].items()
+            }
+            for h in ledger
+        },
+    }
+
+
+def strategy_note(text):
+    if not isinstance(text, str) or _IDENTITY.search(text):
+        return ""
+    return caption_text(text, PLAN_LIMIT)
 
 
 def api_observations(public, history):
@@ -700,6 +794,24 @@ def api_observations(public, history):
         }
         data["hotels"].append(entry)
 
+    data["recentRounds"] = []
+    for snap in public.get("recentRounds", [])[-ROUND_MEMORY:]:
+        if not 0 < snap["afterTurn"] < public["turn"]:
+            continue
+        data["recentRounds"].append(
+            {
+                "afterTurn": int(snap["afterTurn"]),
+                "scores": {
+                    c: {k: int(snap["scores"][c][k]) for k in ("stars", "coins")}
+                    for c in CHARACTERS
+                },
+                "invested": {
+                    h: {c: int(snap["invested"][h][c]) for c in CHARACTERS}
+                    for h in HOTELS
+                },
+            }
+        )
+    data["yourPlan"] = strategy_note(history[-1].get("plan")) if history else ""
     # Older saves can quote a broadcast name in either half of a spoken line.
     # Keep the actual choice even when we have to omit its commentary.
     data["yourPreviousDecisions"] = []
@@ -716,6 +828,7 @@ def decide(profile, public, history, send=api_request):
         "choice": {"type": "integer", "enum": public["choices"]},
         "move": {"type": "string"},
         "reason": {"type": "string"},
+        "plan": {"type": "string"},
     }
     schema = {
         "type": "object",
@@ -729,8 +842,7 @@ def decide(profile, public, history, send=api_request):
         {
             "model": profile.model,
             "store": False,
-            "instructions": RULES
-            + "\nUse character names for player, hotel owners and investments.",
+            "instructions": RULES + "\n" + API_GUIDANCE,
             "max_output_tokens": 1600,
             "input": json.dumps(data, separators=(",", ":")),
             "text": {
@@ -754,6 +866,9 @@ def decide(profile, public, history, send=api_request):
             if c["type"] == "output_text"
         ]
         action = json.loads(text)
+        # Never spend another request on a missing or unusable note.
+        if isinstance(action, dict):
+            action["plan"] = strategy_note(action.get("plan"))
         if (
             not isinstance(action, dict)
             or action.keys() != properties.keys()

@@ -23,17 +23,23 @@ The game runs all four characters as Very Hard CPUs. Party Watch intercepts five
 | --- | --- |
 | Invest | Decline or choose the exact amount of new coins. One decision covers the prompt and amount selector. |
 | Route | Select an outgoing space at a fork. |
-| Candy | Roll or use a Candy from inventory. Duplicate copies appear once. An empty inventory rolls automatically. |
+| Candy | Roll or use a Candy from inventory. A Slowgo choice includes the exact target from 1 to 5. Duplicate copies appear once. An empty inventory rolls automatically. |
 | Shop | Skip or buy an affordable offer at either shop. A full bag combines purchase and replacement in one choice. |
 | Discard | On a free pickup with a full bag, decline the new Candy or discard one held Candy. |
 
 For an eligible shop visit the controller temporarily enables the human entry check so the CPU cannot walk past without offering a choice. It restores CPU control before saving or asking the model. The prompt shows the current stock and prices. Duplicate offers and identical discards count once. Closed shops, unaffordable offers and forced outcomes cost no calls. When replacing a Candy at checkout, the controller removes the selected copy and the game charges the player and adds the purchase. The controller verifies the resulting balance and inventory when each transaction completes.
 
-The Wii CPU handles timed inputs, the roll itself, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. An unrecognized board layout, unknown Candy at a model's choice, or a hotel amount selector without a model decision stops play to protect the experiment.
+Slowgo uses one request for both the Candy and the number. Party Watch gives the selected number to the Wii's Slowgo timing routine before the hit, then verifies the resulting roll before movement. All API seats have the same precision. The game still animates the die and determines movement. CPU seats retain the original Wii logic. A saved pending Slowgo choice survives a resume.
+
+The Wii CPU handles ordinary rolls, other timed inputs, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. An unrecognized board layout, unknown Candy at a model's choice, or a hotel amount selector without a model decision stops play to protect the experiment.
 
 Every API player gets the same instructions. Its input identifies players by character throughout the turn order and all seven hotel ledgers. The sidebar and recording still show the seat names. The API request uses the selected model ID for routing, and the game prompt omits model IDs and seat names.
 
 The input contains the public map with current spaces and exits, all four positions, scores and inventories, all seven investment ledgers, the current legal choices and up to 24 of the player's own earlier choices and public comments. The board uses increasing x eastward and increasing z southward. The model receives structured data. No RAM dump, RNG state, future rolls, CPU suggestions or other players’ comments are sent.
+
+Each API seat can leave a short plan for its own next decision in the same response. The latest plan appears under **Player thoughts** in the live sidebar. It stays out of the video tracks, narration cues and opponents' inputs. Local checkpoints include plans so a rewind restores each seat's memory as of that turn. An empty note clears the previous plan.
+
+All API seats receive the same public standings and hotel contributions from the last five completed rounds, including both Lucky hotels. Each snapshot records the scores after the round, including automatic events and minigames. This adds context to existing requests and can increase their token cost. Old checkpoints begin collecting these snapshots at the next round boundary.
 
 Start a fresh game for a blinded experiment. When loading an older save, Party Watch omits earlier comments containing seat names or GPT identifiers from subsequent prompts. Decisions made before the change still stand.
 
@@ -51,7 +57,7 @@ Start one MCP player against three CPUs with `start_tycoon(player="Astra", turns
 
 - `tycoon_status()` reads the board, active face and the 28 contributions without advancing play or sending a model request.
 - `tycoon_wait(seconds=40)` advances to the next real decision. Repeat if it returns `running`. Waiting again on an unanswered choice returns the same decision ID.
-- `tycoon_choose(decision_id, choice)` accepts one listed integer exactly once. Use the next space ID for routes, the number of new coins for investments, or the listed Candy slot. For shops and free pickups use the listed shopOptions or discardOptions key. Zero declines an investment, skips a shop, declines a free pickup or rolls normally.
+- `tycoon_choose(decision_id, choice)` accepts one listed integer exactly once. Use the next space ID for routes, the number of new coins for investments, or a key from candyOptions. For Slowgo, 11–15 select 1–5 respectively. For shops and free pickups use the listed shopOptions or discardOptions key. Zero declines an investment, skips a shop, declines a free pickup or rolls normally.
 - `close_game()` ends the standalone session. Autosaves and recording are Mac app features.
 
 ## Prepare another Apple silicon Mac
@@ -75,6 +81,7 @@ These tests use local scripts as players. No API key is needed. The event and in
 ```sh
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python tests/live_mcp.py 8
+.venv/bin/python tests/live_tycoon.py --slowgo
 .venv/bin/python tests/live_tycoon.py --darts
 .venv/bin/python tests/live_tycoon.py --shops
 .venv/bin/python tests/live_tycoon.py --events

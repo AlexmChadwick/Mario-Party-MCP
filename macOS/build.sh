@@ -21,7 +21,7 @@ NSDocumentsFolderUsageDescription='Use your Mario Party project and local game o
 PartyProject=str(Path.cwd()),CFBundleIconFile='PartyWatch.icns')
 (folder/'Info.plist').write_bytes(plistlib.dumps(info))
 boards=[[dict(name=name,tip=NOTES[g][i]) for i,name in enumerate(NAMES[g][:8 if g==1 else 6])] for g in (1,2,3)]
-boards.extend([[], [], [], [], [dict(name="Koopa’s Tycoon Town",tip="Models choose hotel investments, routes, shop purchases and which Candy to use or discard. CPUs handle rolls, darts and minigames.")]])
+boards.extend([[], [], [], [], [dict(name="Koopa’s Tycoon Town",tip="Models choose investments, routes, purchases, Candy use, discards and Slowgo rolls (1–5). CPUs handle ordinary rolls, darts and minigames.")]])
 (folder/'Resources'/'Boards.json').write_text(json.dumps(boards))
 PY
 swiftc -parse-as-library -module-cache-path .local/SwiftCache "${flags[@]}" macOS/*.swift -o "$app/Contents/MacOS/PartyWatch"

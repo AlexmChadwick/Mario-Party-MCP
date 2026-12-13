@@ -28,14 +28,17 @@ from .recording import (
 )
 from .recovery import SAVES, atomic
 from .tycoon import (
+    ROUND_MEMORY,
     TITLE,
     Awards,
     Bid,
     BoardControl,
     CandyChange,
+    SlowgoRoll,
     decide,
     hotels,
     players,
+    round_snapshot,
     special_space,
     word,
 )
@@ -70,6 +73,7 @@ class Studio:
         self.widescreen = False
         self.control = BoardControl(d, api, self.ask)
         self.history = {n: [] for n in NAMES}
+        self.recent_rounds = []
         self.attempts = dict.fromkeys(NAMES, 0)
         self.turn = 1
         self.completed = self.saved = 0
@@ -119,10 +123,12 @@ class Studio:
             "frame": self.d.frame,
             "lastRound": self.completed,
             "history": self.history,
+            "recentRounds": self.recent_rounds,
             "thoughts": self.thoughts,
             "seen": list(ctrl.seen),
             "bid": asdict(ctrl.bid) if ctrl.bid else None,
             "candyChange": asdict(ctrl.change) if ctrl.change else None,
+            "slowgo": asdict(ctrl.slowgo) if ctrl.slowgo else None,
             "since": ctrl.since,
             "current": ctrl.current,
             "testComplete": self.done,
@@ -178,9 +184,13 @@ class Studio:
         self.completed = info["lastRound"]
         self.origin = info["origin"]
         self.history = info["history"]
+        self.recent_rounds = info.get("recentRounds", [])[-ROUND_MEMORY:]
         self.thoughts = info["thoughts"]
         self.control.seen = set(map(tuple, info["seen"]))
         self.control.bid = Bid(**info["bid"]) if info["bid"] else None
+        self.control.slowgo = (
+            SlowgoRoll(**info["slowgo"]) if info.get("slowgo") else None
+        )
         self.control.change = (
             CandyChange(**info["candyChange"]) if info.get("candyChange") else None
         )
@@ -248,7 +258,8 @@ class Studio:
         self.choosing = True
         self.emit()
         try:
-            action = decide(self.api[name], public, self.history[name])
+            context = {**public, "recentRounds": self.recent_rounds}
+            action = decide(self.api[name], context, self.history[name])
         except (OSError, ValueError, http.client.HTTPException) as exc:
             self.error = decision_failure(exc)
             raise Waiting from None
@@ -261,6 +272,7 @@ class Studio:
             "turn": self.turn,
             "move": action["move"],
             "reason": action["reason"],
+            "plan": action["plan"],
         }
         self.changed = True
         return action["choice"]
@@ -330,16 +342,18 @@ class Studio:
         if publication:
             name = self.active
             if enc.cues:
-                cue = dict(
-                    frame=enc.frames,
-                    hold=1,
-                    player=name,
-                    model=self.api[name].model,
-                    character=next(
+                cue = {
+                    "frame": enc.frames,
+                    "hold": 1,
+                    "player": name,
+                    "model": self.api[name].model,
+                    "character": next(
                         s["character"] for s in self.scores if s["name"] == name
                     ),
-                    **self.thoughts[name],
-                )
+                    "turn": self.thoughts[name]["turn"],
+                    "move": self.thoughts[name]["move"],
+                    "reason": self.thoughts[name]["reason"],
+                }
                 with enc.cues.open("a") as fp:
                     print(json.dumps(cue), file=fp, flush=True)
                     os.fsync(fp.fileno())
@@ -364,6 +378,12 @@ class Studio:
                 self.turn = min(turn, self.total)
                 if turn - 1 > self.completed:
                     self.completed = turn - 1
+                    self.recent_rounds.append(
+                        round_snapshot(
+                            self.completed, self.scores, hotels(d, self.scores)
+                        )
+                    )
+                    self.recent_rounds = self.recent_rounds[-ROUND_MEMORY:]
                     self.done = self.total == 2 and turn > 2
                     self.save(boundary=True)
             else:

@@ -72,6 +72,17 @@ struct Watch: View {
             if !t.reason.isEmpty {
               Text(t.reason).font(roundFont(12, .medium)).foregroundStyle(Color.soft)
             }
+            if match.game == 8, let plan = t.plan, !plan.isEmpty {
+              HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: "lock.fill").font(.system(size: 10))
+                Text("**Plan**  \(plan)")
+                  .font(roundFont(12, .medium))
+              }
+              .foregroundStyle(Color.ink).padding(6)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(colors[i].opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+              .help("Only this player and you see this plan. It stays out of the recordings.")
+            }
           }.fixedSize(horizontal: false, vertical: true).padding(.leading, 9).overlay(
             alignment: .leading
           ) {
@@ -267,7 +278,9 @@ struct Watch: View {
               .controlSize(.small)
           }
           .help(
-            "Show each model’s latest public move and reason. Native CPUs provide no commentary.")
+            match.game == 8
+              ? "Show each move, reason and private plan. Plans appear only in the live sidebar."
+              : "Show each model’s latest public move and reason. Native CPUs provide no commentary.")
           if match.game != 8 {
             HStack {
               Text("Bubbles").font(roundFont(13))
