@@ -12,7 +12,7 @@ from .players import (
     api_request,
     caption_text,
 )
-from .prepare8 import BOARD, CAST, CONF, PLAYER, SCENE, SYSTEM
+from .prepare8 import BOARD, CAST, CONF, NATIVE_BASE, PLAYER, SCENE, SYSTEM
 
 TITLE = "Koopa’s Tycoon Town"
 CHARACTERS = ("Mario", "Luigi", "Peach", "Daisy")
@@ -26,6 +26,9 @@ HOTELS = (
     "east lucky",
 )
 SPACES = (38, 6, 13, 33, 56, 268, 258)
+# Menu constants below use the widescreen board module as their reference.
+# Only module addresses move. Stack, player and system data stay absolute.
+REFERENCE_BASE = 0x803D2D00
 QUESTIONS = {0x803DDBE0: 0x128, 0x803DD9B0: 0x158}
 CANDY = {
     0: "Twice",
@@ -60,6 +63,11 @@ def require(ok):
         raise Mismatch(
             "Wii board state changed unexpectedly. Stopped before another API call."
         )
+
+
+def board_offset(base):
+    require(base in (NATIVE_BASE, REFERENCE_BASE))
+    return base - REFERENCE_BASE
 
 
 def legal_bids(coins, deposits, slot):
@@ -196,7 +204,9 @@ class BoardControl:
             self.current = None
             return
         require(board == 4)
-        tasks = d.tasks()
+        base, stack = d.tasks()
+        self.offset = board_offset(base)
+        tasks = {pc - self.offset: sp for pc, sp in stack.items()}
         if PRE_ROLL in tasks and 0x8046D8D4 in tasks:
             self.candy(tasks[PRE_ROLL], slot, turn, total)
         if FORK in tasks and 0x8046E310 in tasks:
@@ -227,12 +237,13 @@ class BoardControl:
             and word(d, ptr(d, q + 0x260) + 0x27C) == 0x802287A8
         )
         require(
-            word(d, ptr(d, q) + 4) == 0x803DC6B4 and rows[slot]["space"] == SPACES[i]
+            word(d, ptr(d, q) + 4) == 0x803DC6B4 + self.offset
+            and rows[slot]["space"] == SPACES[i]
         )
         handler = q + QUESTIONS[prompt]
-        require(word(d, handler) == 0x80595D50)
+        require(word(d, handler) == 0x80595D50 + self.offset)
         win = ptr(d, ptr(d, handler + 4) + 124)
-        require(word(d, win) == 0x80595470)
+        require(word(d, win) == 0x80595470 + self.offset)
         menu = ptr(d, win + 0xD8)
         require(word(d, menu + 0x68) == 16 and word(d, menu + 0x70) in (0, 1))
         ledger = hotels(d, rows)
@@ -281,10 +292,14 @@ class BoardControl:
         if key in self.seen or name not in self.models:
             return
         inventory = [v for v in d.read(PLAYER + slot * 280 + 6, 3) if v != 255]
-        if not inventory or any(v not in CANDY for v in inventory):
+        if not inventory:
             return
+        require(all(v in CANDY for v in inventory))
         menu = ptr(d, q - 24)
-        require(word(d, menu) == 0x80595620 and word(d, menu + 0xDC) == len(inventory))
+        require(
+            word(d, menu) == 0x80595620 + self.offset
+            and word(d, menu + 0xDC) == len(inventory)
+        )
         ids = ptr(d, menu + 0xD8)
         require([word(d, ids + 4 * i) for i in range(len(inventory))] == inventory)
         # One choice per distinct Candy. The controller exposes no target or timing inputs.
@@ -319,7 +334,10 @@ class BoardControl:
         key = self.visit(turn, name, "route", space, steps)
         if name not in self.models or key is None:
             return
-        require(rows[slot]["space"] == space and word(d, ptr(d, q) + 4) == 0x8046E310)
+        require(
+            rows[slot]["space"] == space
+            and word(d, ptr(d, q) + 4) == 0x8046E310 + self.offset
+        )
         require(word(d, q + 0xD0) == 0xFFFFFFFF and word(d, q + 0xCC) in EXITS[space])
         public = {
             "turn": turn,
@@ -340,6 +358,9 @@ class BoardControl:
         d = self.d
         b = self.bid
         if not b:
+            # Never let a missed investment prompt turn into a silent CPU bid.
+            if SLIDER in tasks:
+                require(players(d)[slot]["name"] not in self.models)
             return
         actual = d.read(SYSTEM + 0x50 + 4 * b.hotel + b.slot, 1)[0]
         if b.amount and b.set_slider and actual == b.before + b.amount:
@@ -355,8 +376,8 @@ class BoardControl:
             obj = ptr(d, t - 8)
             require(
                 b.amount > 0
-                and word(d, ptr(d, t) + 4) == 0x803DF8D0
-                and word(d, obj) == 0x8058FD18
+                and word(d, ptr(d, t) + 4) == 0x803DF8D0 + self.offset
+                and word(d, obj) == 0x8058FD18 + self.offset
             )
             put(d, obj + 0x1EC, b.amount)
             b.set_slider = True
@@ -365,8 +386,9 @@ class BoardControl:
 def topology(d):
     # Export only coordinates, printed spaces and paths. No event flags,
     # random numbers, face-down rewards, future dice or COM recommendations.
+    tile_class = 0x80590EAC + board_offset(word(d, 0x30C8))
     raw = d.read(0x90400000, 0x800000)
-    idx = raw.find(bytes.fromhex("80590eac00000001"))
+    idx = raw.find(struct.pack(">II", tile_class, 1))
     require(idx >= 0)
     tiles = {
         0: "path",
@@ -384,7 +406,7 @@ def topology(d):
         magic, ident, x, _, z = struct.unpack_from(">I2xHfff", raw, idx)
         tile = struct.unpack_from(">H", raw, idx + 52)[0]
         ptr_, n = struct.unpack_from(">II", raw, idx + 108)
-        require(magic == 0x80590EAC and ident == i and n <= 2 and tile in tiles)
+        require(magic == tile_class and ident == i and n <= 2 and tile in tiles)
         edges = []
         if n:
             require(0x90000000 <= ptr_ < 0x93FFFFF0)

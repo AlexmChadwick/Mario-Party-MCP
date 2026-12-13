@@ -1,5 +1,7 @@
 """Prepare the local Party Tent opening in a disposable Wii profile."""
 
+import secrets
+
 from .dolphin import LOCAL, Dolphin
 
 # The Wii aspect setting is part of the game state once it has booted.
@@ -10,6 +12,9 @@ PLAYER = CONF + 40
 SCENE = 0x2CDD1C
 BOARD = 116
 CAST = (0, 1, 2, 5)
+NATIVE_BASE = 0x803C0F60
+# RM8E01 Rev 1, frand_seed and rnd_seed. Both advance during the introduction.
+RNG_STATES = (0x2CE150, 0x2CD170)
 
 
 def check(d):
@@ -17,6 +22,7 @@ def check(d):
         int.from_bytes(d.read(SCENE, 4), "big") != BOARD
         or d.read(SYSTEM + 12, 7) != bytes.fromhex("010f00000400ff")
         or tuple(d.read(CONF, 40)[1::10]) != CAST
+        or d.tasks()[0] != NATIVE_BASE
     ):
         raise RuntimeError(
             "Wii opening did not reach Tycoon Town. Run python -m party.prepare8 again."
@@ -81,12 +87,17 @@ def start(d, turns):
     d.load_file(OPENING)
     d.step(5)
     check(d)
+    # The prepared opening freezes both random streams. Seed once per new
+    # match, before the order dice. Restoring a checkpoint bypasses start().
+    for address in RNG_STATES:
+        seed = 1 + secrets.randbelow(0xFFFFFFFF)
+        d.write(address, seed.to_bytes(4, "big"))
     tap(d, 140, "+")
     for _ in range(6):
         tap(d, 24)
     hit(d, 320, 355, 110)
-    for _ in range(5):
-        tap(d, 28)
+    # Dismiss the instructions, then start capture before any dice are hit.
+    tap(d, 28)
     if d.read(CONF, 40)[1::10] != bytes(CAST) or d.read(SYSTEM + 16, 1) != b"\4":
         raise RuntimeError("Unexpected Wii player setup.")
     d.write(SYSTEM + 13, bytes([20 if turns == 2 else turns]))

@@ -12,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from party import wii_studio as w
 from party.players import NAMES
+from party.prepare8 import RNG_STATES
 from party.studio import roster
+from party.tycoon import decide
 
 
 def run(root, turns):
@@ -39,9 +41,12 @@ def run(root, turns):
         if publication or preview_only or self.d.frame % 600 == 0:
             original(self, publication, preview_only)
 
-    def choose(profile, public, history):
+    def send(api_key, request):
+        assert api_key == "dummy-local-key"
+        public = json.loads(request["input"])
+        history = public.pop("yourPreviousDecisions")
         name = public["player"]
-        assert profile.model == name and all(h["move"] == name for h in history)
+        assert request["model"] == name and all(h["move"] == name for h in history)
         assert len(public["hotels"]) == 7 and len(public["board"]) == 118
         assert public["dkBowser"] in ("DK", "Bowser")
         assert all(set(h["invested"]) == set(NAMES) for h in public["hotels"])
@@ -62,7 +67,16 @@ def run(root, turns):
             index = 1
         elif public["decision"] == "route":
             index = public["turn"] % 2
-        return {"choice": choices[index], "move": name, "reason": "Test move."}
+        action = {"choice": choices[index], "move": name, "reason": "Test move."}
+        print("Decision", key, action["choice"], flush=True)
+        content = [{"type": "output_text", "text": json.dumps(action)}]
+        return {
+            "status": "completed",
+            "output": [{"type": "message", "content": content}],
+        }
+
+    def choose(profile, public, history):
+        return decide(profile, public, history, send=send)
 
     def commands(self):
         if self.error:
@@ -128,7 +142,12 @@ def run(root, turns):
             ref = f"{session.id}/turns/{t}"
             info = (w.SAVES / ref / "info.json").read_text()
             assert "dummy-local-key" not in info
+            with patch("party.prepare8.secrets.randbelow", side_effect=AssertionError):
+                recovered.restore(ref)
+            assert not recovered.widescreen
+            seeds = [d.read(address, 4) for address in RNG_STATES]
             recovered.restore(ref)
+            assert seeds == [d.read(address, 4) for address in RNG_STATES]
             recovered.budget()
             recovered.observe()
             assert recovered.paused and recovered.completed == t

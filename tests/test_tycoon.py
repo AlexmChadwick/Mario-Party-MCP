@@ -5,12 +5,15 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
+from party.dolphin import Dolphin
 from party.players import NAMES, DecisionError, Profile
-from party.prepare8 import BOARD, CAST, CONF, PLAYER, SCENE, SYSTEM
+from party.prepare8 import BOARD, CAST, CONF, PLAYER, RNG_STATES, SCENE, SYSTEM, start
 from party.tycoon import (
     FORK,
+    NATIVE_BASE,
     PRE_ROLL,
     QUESTIONS,
+    REFERENCE_BASE,
     SLIDER,
     BoardControl,
     Mismatch,
@@ -27,7 +30,9 @@ class Guest:
     def __init__(self):
         self.mem = {}
         self.frame = 0
-        self.tasks = Mock(return_value={})
+        self.stack = {}
+        self.base = REFERENCE_BASE
+        self.tasks = Mock(side_effect=lambda: (self.base, self.stack))
         self.set(SCENE, BOARD)
         self.write(SYSTEM + 12, bytes([4, 50, 0, 0, 4, 0, 0]))
         for i, c in enumerate(reversed(CAST)):
@@ -58,6 +63,37 @@ class TestTycoon(unittest.TestCase):
         for _ in range(count):
             self.ctrl.tick()
             self.d.frame += 2
+
+    def test_new_match_seeds_both_streams_before_the_order_roll(self):
+        d = Mock()
+        d.read.side_effect = lambda addr, size: {
+            CONF: b"".join(struct.pack(">H8x", c) for c in CAST),
+            SYSTEM + 16: b"\4",
+        }.get(addr, bytes(size))
+        with (
+            patch("party.prepare8.check"),
+            patch("party.prepare8.secrets.randbelow", side_effect=range(4)),
+        ):
+            for expected in [(1, 2), (3, 4)]:
+                d.reset_mock()
+                start(d, 20)
+                seeds = [
+                    (a, int.from_bytes(v, "big"))
+                    for a, v in (call.args for call in d.write.call_args_list)
+                    if a in RNG_STATES
+                ]
+                self.assertEqual(seeds, list(zip(RNG_STATES, expected)))
+                self.assertEqual(d.step.call_args.args[0], 28)
+
+    def test_outdated_runner_and_unknown_board_stop_before_play(self):
+        d = Mock()
+        d._request.return_value = struct.pack("<II", FORK, 123)
+        with self.assertRaisesRegex(RuntimeError, "rebuild|Rebuild"):
+            Dolphin.tasks(d)
+        self.d.base = 0x803C0000
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        self.ask.assert_not_called()
 
     def test_slot_identity_and_public_ledger(self):
         d = self.d
@@ -129,10 +165,10 @@ class TestTycoon(unittest.TestCase):
 
     def test_no_implicit_controller_requests(self):
         self.ticks(1000)
-        self.d.tasks.return_value = {PRE_ROLL: 123, 0x8046D8D4: 123}
+        self.d.stack = {PRE_ROLL: 123, 0x8046D8D4: 123}
         self.ticks()
         self.d.set(SCENE, 97)
-        self.d.tasks.return_value = {FORK: 123, 0x8046E310: 123, SLIDER: 123}
+        self.d.stack = {FORK: 123, 0x8046E310: 123, SLIDER: 123}
         self.ticks()
         self.d.set(SCENE, 1)
         self.ticks()
@@ -150,9 +186,9 @@ class TestTycoon(unittest.TestCase):
         d.write(q + 256, struct.pack(">III", 4, 4, 6))
         self.ask.return_value = 1
         for _ in range(5):
-            d.tasks.return_value = {PRE_ROLL: q, 0x8046D8D4: q}
+            d.stack = {PRE_ROLL: q, 0x8046D8D4: q}
             self.ticks(10)
-            d.tasks.return_value = {0x804D2374: q, 0x804C97D0: q}
+            d.stack = {0x804D2374: q, 0x804C97D0: q}
             self.ticks(300)
         self.ask.assert_called_once()
         self.assertEqual(self.ask.call_args.args[0]["choices"], [0, 1, 3])
@@ -162,7 +198,7 @@ class TestTycoon(unittest.TestCase):
         d = self.d
         q = 0x90100000
         h = q + QUESTIONS[pc]
-        d.tasks.return_value = {pc: q}
+        d.stack = {pc: q}
         for a, v in [
             (q, q + 0x300),
             (q + 0x304, 0x803DC6B4),
@@ -183,19 +219,81 @@ class TestTycoon(unittest.TestCase):
         d = self.d
         q = self.hotel()
         self.ticks()
-        d.tasks.return_value = {SLIDER: q}
+        d.stack = {SLIDER: q}
         d.set(q - 8, q + 8192)
         d.set(q + 0x304, 0x803DF8D0)
         d.set(q + 8192, 0x8058FD18)
         self.ticks()
         self.assertEqual(d.read(q + 8192 + 0x1EC, 4), struct.pack(">I", 7))
         d.write(SYSTEM + 0x54, bytes([7]))
-        d.tasks.return_value = {}
+        d.stack = {}
         self.ticks()
         self.hotel(0x803DD9B0)
         self.ticks()
         self.ask.assert_called_once()
         self.assertIsNone(self.ctrl.bid)
+
+    def test_native_hotel_and_route_after_relocation(self):
+        d = self.d
+        d.base = NATIVE_BASE
+        delta = NATIVE_BASE - REFERENCE_BASE
+        q = self.hotel()
+        d.stack = {0x803DDBE0 + delta: q}
+        d.set(q + 0x304, 0x803DC6B4 + delta)
+        d.set(q + 0x128, 0x80595D50 + delta)
+        d.set(q + 3072, 0x80595470 + delta)
+        self.ticks()
+        self.ask.assert_called_once()
+        d.stack = {SLIDER + delta: q}
+        d.set(q - 8, q + 8192)
+        d.set(q + 0x304, 0x803DF8D0 + delta)
+        d.set(q + 8192, 0x8058FD18 + delta)
+        self.ticks()
+        self.assertEqual(d.read(q + 8192 + 0x1EC, 4), struct.pack(">I", 7))
+        d.write(SYSTEM + 0x54, bytes([7]))
+        d.stack = {FORK + delta: q, 0x8046E310 + delta: q}
+        d.set(q + 0x304, 0x8046E310 + delta)
+        d.set(q + 0xC8, 65)
+        d.set(q + 0xCC, 43)
+        d.set(q + 0xD0, 0xFFFFFFFF)
+        d.write(PLAYER + 16, struct.pack(">H", 65))
+        self.ask.return_value = 85
+        self.ticks()
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(d.read(q + 0xCC, 4), struct.pack(">I", 85))
+
+    def test_native_candy_once_before_cpu_darts(self):
+        d = self.d
+        d.base = NATIVE_BASE
+        delta = NATIVE_BASE - REFERENCE_BASE
+        q, menu = 0x90100000, 0x90200000
+        d.stack = {PRE_ROLL + delta: q, 0x8046D8D4 + delta: q}
+        d.write(PLAYER + 6, bytes([4, 255, 255]))
+        d.set(q - 24, menu)
+        d.set(menu, 0x80595620 + delta)
+        d.set(menu + 0xDC, 1)
+        d.set(menu + 0xD8, q + 256)
+        d.set(q + 256, 4)
+        self.ask.return_value = 1
+        self.ticks()
+        self.ask.assert_called_once()
+        self.assertEqual(self.ask.call_args.args[0]["candyOptions"], {"1": "Springo"})
+        self.assertEqual(d.read(menu + 0xF8, 13), struct.pack(">iiiB", 0, 4, 0, 1))
+
+    def test_unexpected_investment_slider_stops_model_seats_only(self):
+        self.d.stack = {SLIDER: 0x90100000}
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        self.ctrl.models = {"Astra"}
+        self.ticks(1)
+        self.ask.assert_not_called()
+
+    def test_unrecognized_candy_never_delegates_a_model_choice(self):
+        self.d.stack = {PRE_ROLL: 123, 0x8046D8D4: 123}
+        self.d.write(PLAYER + 6, bytes([4, 250, 255]))
+        with self.assertRaises(Mismatch):
+            self.ticks(1)
+        self.ask.assert_not_called()
 
     def test_bad_menu_stops_before_request(self):
         q = self.hotel()

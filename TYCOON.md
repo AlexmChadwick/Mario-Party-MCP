@@ -2,7 +2,9 @@
 
 ## Start a match
 
-Open **Party Watch.app**, select **Party 8**, and choose API or Very Hard CPU for each seat. Use **2-turn test** for a short run, or **20**, **35** or **50** for a complete game. The test plays the first two rounds of a 20-turn match including the two minigames. The prepared opening starts before turn order is determined. Each name stays with its character even when the order changes.
+Open **Party Watch.app**, select **Party 8**, and choose API or Very Hard CPU for each seat. Use **2-turn test** for a short run, or **20**, **35** or **50** for a complete game. The test plays the first two rounds of a 20-turn match including the two minigames.
+
+Each new match gives both game random number generators fresh seeds before the opening dice. Recording starts before anyone hits a die. The game determines turn order and rolls, so results can repeat by chance. Resuming preserves the checkpoint’s random state. Each player stays with the same character even when the order changes.
 
 | Player | Character |
 | --- | --- |
@@ -23,7 +25,7 @@ The game runs all four characters as Very Hard CPUs. Party Watch intercepts thre
 | Route | Select an outgoing space at a fork. |
 | Candy | Roll or use a Candy from inventory. Duplicate copies appear once. An empty inventory rolls automatically. |
 
-The Wii CPU handles shops, timed inputs, the roll itself, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. Unknown Candy stays on CPU. A mismatched investment or menu stops play to protect the experiment.
+The Wii CPU handles shops, timed inputs, the roll itself, automatic events, minigames and every dart throw. This includes the Koopa Booth and the throws after Springo, Cashzap and Vampire Candy. A model cannot choose a throw frame or a target. An unrecognized board layout, unknown Candy at a model's choice, or a hotel amount selector without a model decision stops play to protect the experiment.
 
 Every model gets the same instructions. Its input contains the public map with current spaces and exits, all four positions, scores and inventories, all seven investment ledgers, the current legal choices and up to 24 of its own earlier choices and public comments. The board uses increasing x eastward and increasing z southward. The model receives structured data. No RAM dump, RNG state, future rolls, CPU suggestions or other players’ comments are sent.
 
@@ -46,7 +48,7 @@ Start one MCP player against three CPUs with `start_tycoon(player="Astra", turns
 
 ## Prepare another Apple silicon Mac
 
-If you already have an older widescreen opening, run `.venv/bin/python -m party.prepare8` once to prepare the new `tycoon-4x3.sav`. This leaves existing match saves intact.
+When updating an older installation, rerun `wii/build.sh` to update the Wii menu reader. If you only have a widescreen opening, run `.venv/bin/python -m party.prepare8` afterward to prepare `tycoon-4x3.sav`. This leaves existing match saves intact.
 
 Install the Python environment described in [README](README.md), Apple Command Line Tools, CMake, Ninja and FFmpeg. Use a local USA revision 1 RVZ at `~/Downloads/Mario Party 8 (USA) (Rev 1).rvz` or set `MP8_ROM` for the app and server. From the project directory run
 

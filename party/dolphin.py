@@ -131,7 +131,12 @@ class Dolphin:
         self.frame += frames
 
     def tasks(self):
-        return dict(struct.iter_unpack("<II", self._request(8)))
+        tasks = dict(struct.iter_unpack("<II", self._request(8)))
+        if 0 not in tasks:
+            raise RuntimeError(
+                "Wii menu support is outdated. Rebuild with wii/build.sh."
+            )
+        return tasks.pop(0), tasks
 
     def read(self, address, size):
         if size == 0:

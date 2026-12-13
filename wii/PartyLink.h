@@ -73,7 +73,11 @@ class PartyLink
       if (!q) return 0;
       return (u32(q[0])<<24) | (u32(q[1])<<16) | (u32(q[2])<<8) | q[3];
     };
-    std::vector<u32> pairs;
+    // The Wii loader relocates the board module depending on display mode.
+    // Include the load address so older clients' fixed ranges cannot silently
+    // omit the investment menu when running in 4:3.
+    const u32 module = word(0x800030c8);
+    std::vector<u32> pairs{0, module};
     auto task = word(0x802cdef4);
     for (int i=0; task && i<160; ++i, task=word(task))
     {
@@ -81,7 +85,7 @@ class PartyLink
       for (int j=0; sp && j<20; ++j)
       {
         auto pc = word(sp+4);
-        if (pc >= 0x803d2e00 && pc < 0x80590000)
+        if (pc >= module && pc - module < 0x1c0000)
         {
           pairs.push_back(pc);
           pairs.push_back(sp);
