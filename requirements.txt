@@ -1,0 +1,4 @@
+certifi>=2024.7.4
+mcp==1.30.0
+Pillow==12.3.0
+websockets>=15,<17
