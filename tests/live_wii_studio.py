@@ -115,14 +115,14 @@ def run(root, turns):
         session.run()
         assert session.done if turns == 2 else session.finished
         assert sum(calls.values()) + 1 == sum(session.attempts.values())
-        assert session.completed == (turns if turns == 2 else turns - 1)
+        assert session.completed == turns
         assert not session.control.bid
         assert set(session.path.glob("turns/*/info.json")) == {
             session.path / "turns" / str(t) / "info.json"
             for t in range(1, session.completed + 1)
         }
         print("Complete", turns, session.attempts, sum(calls.values()), flush=True)
-        for t in sorted({1, session.completed}):
+        for t in sorted({1, session.completed - 1, session.completed}):
             cfg = config()
             recovered = w.Studio(d, cfg, emit, roster(cfg)[1])
             ref = f"{session.id}/turns/{t}"
@@ -132,6 +132,7 @@ def run(root, turns):
             recovered.budget()
             recovered.observe()
             assert recovered.paused and recovered.completed == t
+            assert recovered.finished == (turns != 2 and t == turns)
             assert recovered.attempts == session.attempts
             for name in NAMES:
                 assert recovered.history[name] == [

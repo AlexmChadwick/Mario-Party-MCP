@@ -127,6 +127,44 @@ def lucky(d):
 
 def darts(d):
     state = opening(d)
+    # Check the selected slot at the start of movement, before the board
+    # could legitimately award another copy of the same Candy.
+    for inventory, slot in [
+        ([0, 1, 2], 0),
+        ([0, 1, 2], 2),
+        ([0, 1, 2], 3),
+        ([4, 4, 5], 3),
+        ([1, 0, 7], 1),
+        ([7], 1),
+        ([9], 1),
+        ([4], 0),
+        ([6], 0),
+    ]:
+        picks = []
+
+        def select_slot(p, picks=picks, slot=slot):
+            assert p["decision"] == "candy"
+            picks.append(p["choices"])
+            return slot
+
+        d.load_file(state)
+        d.step(4)
+        d.write(PLAYER + 6, bytes(inventory).ljust(3, b"\xff"))
+        control = BoardControl(d, NAMES, select_slot)
+        for _ in range(2600):
+            control.tick()
+            if d.read(PLAYER + 15, 1)[0] in range(1, 31):
+                break
+            d.step(2)
+        else:
+            raise AssertionError("Candy did not finish")
+        expected = inventory.copy()
+        if slot:
+            expected.pop(slot - 1)
+        assert len(picks) == 1
+        assert sorted(v for v in d.read(PLAYER + 6, 3) if v != 255) == sorted(expected)
+        print("Inventory", inventory, "choice", slot, "remaining", expected, flush=True)
+
     for item in (4, 5, 6, 255):
         calls = []
 
@@ -142,12 +180,15 @@ def darts(d):
             if d.read(SYSTEM + 18, 1) == bytes([1]):
                 break
             control.tick()
+            if d.read(PLAYER + 15, 1)[0] in range(1, 31) and d.read(
+                PLAYER + 16, 2
+            ) == bytes([0, 26]):
+                assert item == 255 or item not in d.read(PLAYER + 6, 3)
             d.step(2)
         else:
             raise AssertionError("CPU failed to finish its turn")
         print(item, n, calls, flush=True)
         assert calls.count("candy") == int(item != 255)
-        assert item == 255 or item not in d.read(PLAYER + 6, 3)
 
 
 def match(d, turns):

@@ -121,6 +121,7 @@ struct Status: Decodable {
   }
   var headline: String {
     if testComplete { return "Test complete" }
+    if activity == "Results ready" { return activity }
     if paused { return "Paused" }
     if let a = active, player(a)?.error != nil { return "\(a) needs help" }
     if let a = active, let p = player(a), p.retry > 0 {

@@ -107,6 +107,7 @@ class Studio:
             "since": ctrl.since,
             "current": ctrl.current,
             "testComplete": self.done,
+            "finished": self.finished,
             "finale": self.awards.frames,
             "state": stamp,
         }
@@ -163,6 +164,7 @@ class Studio:
         self.control.since = info["since"]
         self.control.current = tuple(info["current"]) if info["current"] else None
         self.done = info["testComplete"]
+        self.finished = info.get("finished", False)
         self.awards = Awards(info["finale"])
         self.paused = True
 
@@ -344,7 +346,7 @@ class Studio:
             else:
                 self.activity = "On the board"
         elif scene == 1:
-            self.activity = "Final results"
+            self.activity = "Results ready" if self.finished else "Final results"
             if not self.scores:
                 self.scores = players(d)
         return scene
@@ -359,7 +361,7 @@ class Studio:
         self.budget()
         self.observe()
         self.save()
-        if self.config["record"] != "off" and not self.done:
+        if self.config["record"] != "off" and not (self.done or self.finished):
             base = Path(self.config["folder"])
             if not base.is_absolute():
                 raise RecordingError("Select a recording folder.")
@@ -405,7 +407,8 @@ class Studio:
                     self.finished = True
                     self.activity = "Results ready"
                     self.active = None
-                    self.save()
+                    self.completed = self.total
+                    self.save(boundary=True)
                     self.emit()
                     continue
             else:
