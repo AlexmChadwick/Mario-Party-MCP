@@ -29,6 +29,37 @@ async def exercise(client, game):
         return json.loads(reply.content[0].text)
 
     print("Opening", game, flush=True)
+    if game == 8:
+        await call("start_tycoon", player="Astra", turns=50)
+        snap = await call("tycoon_status")
+        assert snap["dkBowser"] == "DK" and len(snap["board"]) == 118
+        assert len(snap["hotels"]) == 7 and snap == await call("tycoon_status")
+        assert (await client.call_tool("press", {"keys": ["A"]})).isError
+        for _ in range(12):
+            response = await call("tycoon_wait", seconds=30)
+            if not response["running"]:
+                break
+        decision = response["decision"]
+        assert decision["player"] == "Astra"
+        snap = await call("tycoon_status")
+        assert (
+            snap["hotels"] == decision["hotels"] and snap["board"] == decision["board"]
+        )
+        assert response == await call("tycoon_wait", seconds=1)
+        args = {
+            "decision_id": response["decision_id"],
+            "choice": decision["choices"][0],
+        }
+        assert (
+            await client.call_tool("tycoon_choose", dict(args, choice=True))
+        ).isError
+        assert await call("tycoon_choose", **args) == {"accepted": args["choice"]}
+        assert (await client.call_tool("tycoon_choose", args)).isError
+        print(
+            "Passed Wii status, choice, input isolation and duplicate rejection.",
+            flush=True,
+        )
+        return
     z = await call("start_game", game=game, window=False)
     while z["running"]:
         z = await call("wait_for_board", seconds=15, picture=False)

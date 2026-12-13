@@ -15,12 +15,13 @@ from party.rom import NAMES
 from party.maps import NOTES
 folder=Path(sys.argv[1])/'Contents'
 info=dict(CFBundleExecutable='PartyWatch',CFBundleIdentifier='local.marioparty.'+folder.parent.stem.replace(' ',''),
-CFBundleName='Party Watch',CFBundleShortVersionString='1.6.3',CFBundleVersion='11',CFBundlePackageType='APPL',
-NSHighResolutionCapable=True,NSDownloadsFolderUsageDescription='Read your three local game cartridges for the selected match.',
+CFBundleName='Party Watch',CFBundleShortVersionString='1.7.0',CFBundleVersion='12',CFBundlePackageType='APPL',
+NSHighResolutionCapable=True,NSDownloadsFolderUsageDescription='Read local N64 or Wii games for the selected match.',
 NSDocumentsFolderUsageDescription='Use your Mario Party project and local game openings.',
 PartyProject=str(Path.cwd()),CFBundleIconFile='PartyWatch.icns')
 (folder/'Info.plist').write_bytes(plistlib.dumps(info))
 boards=[[dict(name=name,tip=NOTES[g][i]) for i,name in enumerate(NAMES[g][:8 if g==1 else 6])] for g in (1,2,3)]
+boards.extend([[], [], [], [], [dict(name="Koopa’s Tycoon Town",tip="Models choose investments, routes and Candy use. CPUs handle darts, shops, rolls and minigames. Choose API or CPU seats.")]])
 (folder/'Resources'/'Boards.json').write_text(json.dumps(boards))
 PY
 swiftc -parse-as-library -module-cache-path .local/SwiftCache "${flags[@]}" macOS/*.swift -o "$app/Contents/MacOS/PartyWatch"

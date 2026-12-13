@@ -6,12 +6,13 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP, Image
 from pydantic import Field
 
-from party import room
+from party import dolphin, prepare8, room, tycoon
 from party.engine import CORE, ROOT
 from party.maps import topology
 from party.players import MOVE_LIMIT, REASON_LIMIT, caption_text
@@ -44,7 +45,7 @@ Axis = Annotated[int, Field(ge=-100, le=100)]
 mcp = FastMCP(
     "Mario Party",
     instructions=(
-        "For solo play use start_game, observe and press on port 1. For four independent players use create_room and join_room from separate clients. "
+        "For Mario Party 8 use start_tycoon, tycoon_status, tycoon_wait and tycoon_choose. For N64 solo play use start_game, observe and press on port 1. For four independent players use create_room and join_room from separate clients. "
         "In a room never start another game. Keep host keys and reconnect tickets private. For Codex auto wake register your own dedicated thread UUID using join_room, then end this turn. "
         "After a wake, join using its ticket. For ordinary clients use wait_for_turn. Only play while room.yourTurn is true. Read the image before acting. "
         "Use turn_brief to compare rolls, then board_map, route and forecast_roll for longer decisions. Announce a concise public move and tactical "
@@ -58,6 +59,7 @@ mcp = FastMCP(
 class Worker:
     def __init__(self):
         self.lock = threading.RLock()
+        self.wii = None
         self.proc = None
         self.code = None
         self.ticket = None
@@ -86,6 +88,9 @@ class Worker:
 
     def stop(self):
         with self.lock:
+            if self.wii is not None:
+                self.wii.d.close()
+                self.wii = None
             if self.proc is None:
                 return
             self.proc.stdin.close()
@@ -99,6 +104,10 @@ class Worker:
 
     def call(self, command, **args):
         with self.lock:
+            if self.wii:
+                raise ValueError(
+                    "Use tycoon_status, tycoon_wait, tycoon_choose or close_game for Wii."
+                )
             if self.code:
                 return response_items(self.shared(command, args))
             if command == "start":
@@ -173,7 +182,7 @@ def join_room(
     A wake supplies its own ticket. Without thread_id, call wait_for_turn to sleep between turns.
     """
     with worker.lock:
-        if worker.code or worker.proc:
+        if worker.code or worker.proc or worker.wii:
             raise ValueError(
                 "Already playing in this MCP client. Use another client for each seat."
             )
@@ -240,6 +249,10 @@ def manage_room(
 @mcp.tool()
 def list_boards():
     """List the board indexes and local game/core availability without starting emulation."""
+    try:
+        available = dolphin.disc().is_file() and dolphin.RUNNER.is_file()
+    except (OSError, ValueError):
+        available = False
     return {
         "core": CORE.is_file(),
         "games": [
@@ -257,8 +270,85 @@ def list_boards():
                 ],
             }
             for g, names in NAMES.items()
+        ]
+        + [
+            {
+                "game": 8,
+                "available": available,
+                "tool": "start_tycoon",
+                "boards": [
+                    {
+                        "index": 0,
+                        "name": tycoon.TITLE,
+                        "duel": False,
+                        "cachedOpening": prepare8.OPENING.is_file(),
+                    }
+                ],
+            }
         ],
     }
+
+
+@mcp.tool()
+def start_tycoon(player: Player = "Astra", turns: Literal[20, 35, 50] = 20):
+    """Start Koopa's Tycoon Town vs three Very Hard CPUs. Use tycoon_status, tycoon_wait and tycoon_choose. No paid API calls."""
+    with worker.lock:
+        if worker.code or worker.proc or worker.wii:
+            raise ValueError("Close the current game or leave the room first.")
+        d = dolphin.Dolphin()
+        try:
+            prepare8.start(d, turns)
+            worker.wii = tycoon.SingleSeat(d, player)
+            worker.wii.control.board_view()
+        except Exception:
+            worker.wii = None
+            d.close()
+            raise
+        return {"game": 8, "player": player, "turns": turns, "rules": tycoon.RULES}
+
+
+@mcp.tool()
+def tycoon_status():
+    """Read all seven hotel ledgers, turn order and live DK or Bowser spaces without advancing the Wii or calling a model."""
+    with worker.lock:
+        if not worker.wii:
+            raise ValueError("Use start_tycoon first.")
+        return worker.wii.status()
+
+
+@mcp.tool()
+def tycoon_wait(seconds: Annotated[int, Field(ge=1, le=3600)] = 40):
+    """Wait for the next genuine board choice. Repeat if running. A pending decision is stable until submitted."""
+    with worker.lock:
+        if not worker.wii:
+            raise ValueError("Use start_tycoon first.")
+        session = worker.wii
+    # Release the emulator lock between slices so a status read or a close
+    # needn't wait for a long minigame to end.
+    deadline = time.monotonic() + seconds
+    while True:
+        with worker.lock:
+            if worker.wii is not session:
+                raise ValueError("The Wii session has closed.")
+            result = session.wait(min(0.25, deadline - time.monotonic()))
+            if result.get("finished"):
+                import io
+
+                image = io.BytesIO()
+                session.d.image().save(image, format="PNG")
+                return [json.dumps(result), Image(data=image.getvalue(), format="png")]
+            if not result["running"] or time.monotonic() >= deadline:
+                return result
+        time.sleep(0)
+
+
+@mcp.tool()
+def tycoon_choose(decision_id: str, choice: Annotated[int, Field(strict=True)]):
+    """Submit one listed integer. The game handles dice, dart timing and minigames automatically."""
+    with worker.lock:
+        if not worker.wii:
+            raise ValueError("Use start_tycoon first.")
+        return worker.wii.choose(decision_id, choice)
 
 
 @mcp.tool()

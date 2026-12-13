@@ -1,20 +1,22 @@
 # Mario Party MCP for macOS
 
+For Wii setup, decisions, recordings and tests, see [Mario Party 8 • Koopa’s Tycoon Town](TYCOON.md).
+
 Use Codex to play the USA Nintendo 64 releases of Mario Party 1, 2 and 3. The MCP client makes board decisions. The server runs a local N64 core, reads each game's board and live state, and temporarily gives controller port 1 to the game's own CPU for minigames. No ROM, game assets, emulator core, save states or model credentials ship with the source.
 
 ## Watch from the Mac app
 
-Open **Party Watch.app** in this folder. Pick Mario Party 1, 2 or 3, choose a board with the arrows or board name, and select 20, 35 or 50 turns. Choose **Start watching** to watch the four native CPUs for free. **Shared key** saves one OpenAI key for multiple players in the Mac’s Keychain. Each player keeps a separate context and usage counter. See the [player guide](MULTIPLAYER.md) for mixed seats and display settings.
+Open **Party Watch.app** in this folder. Pick Mario Party 1, 2, 3 or 8, choose a board with the arrows or board name, and select 20, 35 or 50 turns. Choose **Start watching** to watch the four native CPUs for free. **Shared key** saves one OpenAI key for multiple players in the Mac’s Keychain. Each player keeps a separate context and usage counter. See the [player guide](MULTIPLAYER.md) for mixed seats and display settings.
 
-To try the setup first, choose **Turns → 2-turn test**. Play stops after two full rounds and their minigames. Use **Save & end** to return to setup. The same players and recording options stay selected. Four Master CPUs are free. New games allow 2,000 requests per API player. Use **Raise limit** in the sidebar to increase that cap during play. Failed calls and up to five retries per move count.
+To try the setup first, choose **Turns → 2-turn test**. Play stops after two full rounds and their minigames. Use **Save & end** to return to setup. The same players and recording options stay selected. Four Master CPUs are free. New games allow 2,000 requests per API player. Use **Raise limit** in the sidebar to increase that cap during play. Failed calls count. N64 games allow up to five automatic retries. Wii games wait for a manual retry.
 
 In **Record**, select **Clean**, **Sidebar**, **Narrated** or any combination. Choose **All three** for the complete set. **Narrated** automatically creates a separate 4:3 MP4 with Mac voices after **Save & end** when players have published moves. Choose voices and speaker labels in **Voiceover**. For an additional paid export, select the finished recording folder and choose **OpenAI**. Use **Resume → Choose turn** for the latest autosave or the end of an earlier round. The recovered game opens paused in a new room with a separate recording. Recording requires FFmpeg with libx264 and AAC. The app uses this project, the local games and the existing emulator installation. Keep this directory in place.
 
-## Four independent players
+## Four independent N64 players
 
 See [Astra, Sol, Terra and Luna](MULTIPLAYER.md) for shared matches on the same Mac. A room can mix auto-resuming Codex threads, waiting MCP clients and opt-in OpenAI API seats. All four board controllers hand off to the native CPU during minigames. A dedicated client needs its own seat. The rest of this guide describes solo play.
 
-## Play in Codex
+## Play N64 in Codex
 
 The local installation is registered as `mario-party`. If it isn't listed in an open chat, open a new Codex chat so the client loads the registration. Try asking
 

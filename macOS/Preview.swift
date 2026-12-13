@@ -66,12 +66,13 @@
           exit(51)
         }
       }
-      for g in [1, 2, 3] {
+      for g in [1, 2, 3, 8] {
+        if g == 8 { m.seats = [Seat](repeating: Seat(), count: 4) }
         await click(g)
         guard m.game == g && m.index == 0 else { exit(Int32(20 + g)) }
         snap("game-\(g)")
         m.start()
-        for _ in 0..<120 {
+        for _ in 0..<250 {
           if m.status != nil || m.error != nil { break }
           try? await Task.sleep(nanoseconds: 200_000_000)
         }
@@ -82,6 +83,20 @@
           exit(25)
         }
         print("Verified emulator", g, state.selectedBoard)
+        if g == 8 {
+          guard state.dkBowser == "DK", let ledger = state.hotels, ledger.count == 7,
+            ledger.map(\.space) == [38, 6, 13, 33, 56, 268, 258],
+            ledger.allSatisfy({ Set($0.invested.keys) == Set(names) && $0.total == 0 })
+          else { exit(61) }
+          try? await Task.sleep(nanoseconds: 700_000_000)
+          snap("watch-8")
+          let table = NSHostingView(rootView: HotelTable(state: state))
+          table.frame.size = table.fittingSize
+          guard let rep = table.bitmapImageRepForCachingDisplay(in: table.bounds) else { exit(62) }
+          table.cacheDisplay(in: table.bounds, to: rep)
+          try? rep.representation(using: .png, properties: [:])?.write(
+            to: project.appendingPathComponent(".local/hotels-ui.png"))
+        }
         m.stop()
         for _ in 0..<100 {
           if !m.running { break }

@@ -60,7 +60,7 @@ struct Save: Decodable, Identifiable {
       let info = path.appendingPathComponent("info.json")
       guard let data = try? Data(contentsOf: info),
         var save = try? JSONDecoder().decode(Save.self, from: data),
-        save.id == id, (1...3).contains(save.game),
+        save.id == id, [1, 2, 3, 8].contains(save.game),
         boards[save.game - 1].indices.contains(save.index), save.kinds.count == 4
       else { return nil }
       save.date =
@@ -124,7 +124,11 @@ extension Match {
     panel.prompt = "Save here"
     if panel.runModal() == .OK, let url = panel.url { folder = url.path }
   }
-  var required: Double { 1 + Double(turns * 180 * 400000 * record.copies) / 1_073_741_824 }
+  var required: Double {
+    let seconds = game == 8 ? 300 : 180
+    let saves = game == 8 ? 64 * 1024 * 1024 : 0
+    return 1 + Double(turns * (seconds * 400000 * record.copies + saves)) / 1_073_741_824
+  }
   var free: Double {
     let fm = FileManager.default
     var path = folder

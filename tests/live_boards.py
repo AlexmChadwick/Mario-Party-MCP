@@ -22,6 +22,8 @@ async def run(client, fresh):
     totals = [0, 0, 0]
     for game in (await call("list_boards"))["games"]:
         g = game["game"]
+        if g == 8:
+            continue  # Separate Dolphin test in live_tycoon.py
         for row in game["boards"]:
             i = row["index"]
             z = await call(

@@ -1,0 +1,151 @@
+"""Real Wii autosaves, final scores and isolated model contexts with no paid requests."""
+
+import argparse
+import json
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from party import wii_studio as w
+from party.players import NAMES
+from party.studio import roster
+
+
+def run(root, turns):
+    def config():
+        return {
+            "game": 8,
+            "index": 0,
+            "limit": 2000,
+            "turns": turns,
+            "record": "off",
+            "folder": str(root),
+            "seats": [
+                {"kind": "api", "model": n, "key": "dummy-local-key"} for n in NAMES
+            ],
+        }
+
+    calls = Counter()
+    snapshots = []
+    failed = []
+    original = w.Studio.render
+
+    def render(self, publication=False, preview_only=False):
+        # Skip expensive display work between samples in this accelerated test.
+        if publication or preview_only or self.d.frame % 600 == 0:
+            original(self, publication, preview_only)
+
+    def choose(profile, public, history):
+        name = public["player"]
+        assert profile.model == name and all(h["move"] == name for h in history)
+        assert len(public["hotels"]) == 7 and len(public["board"]) == 118
+        assert public["dkBowser"] in ("DK", "Bowser")
+        assert all(set(h["invested"]) == set(NAMES) for h in public["hotels"])
+        key = (public["turn"], name, public["decision"], public["at"])
+        if not failed:
+            failed.append((key, public))
+            raise TimeoutError
+        if not calls:
+            assert failed[0] == (key, public)
+        calls[key] += 1
+        assert calls[key] <= 2
+        choices = public["choices"]
+        # Small bids, alternate forks, spend Candy whenever possible.
+        index = 0
+        if public["decision"] == "invest":
+            index = min(len(choices) - 1, 1 + sum(calls.values()) % 11)
+        elif public["decision"] == "candy":
+            index = 1
+        elif public["decision"] == "route":
+            index = public["turn"] % 2
+        return {"choice": choices[index], "move": name, "reason": "Test move."}
+
+    def commands(self):
+        if self.error:
+            assert sum(self.attempts.values()) == 1
+            assert self.retry_id and self.d.frame == snapshots[-1]["frame"]
+            # Simulate one explicit retry, using the same error token as the UI.
+            msg = (
+                json.dumps({"action": "retry", "value": self.retry_id}).encode() + b"\n"
+            )
+            with (
+                patch.object(w.select, "select", return_value=([0], [], [])),
+                patch.object(w.os, "read", return_value=msg),
+            ):
+                w.Studio.commands(self)
+        if self.finished or self.done:
+            self.closed = True
+        assert self.d.frame < turns * 60000
+        if self.d.frame - getattr(self, "round_start", 0) > 60000:
+            raise AssertionError("Stalled round")
+        if self.completed != getattr(self, "last_round", -1):
+            self.last_round = self.completed
+            self.round_start = self.d.frame
+            print(
+                "Saved",
+                self.completed,
+                "frame",
+                self.d.frame,
+                "attempts",
+                self.attempts,
+                flush=True,
+            )
+
+    def emit(z):
+        assert len(z["hotels"]) == 7
+        assert all(set(h["invested"]) == set(NAMES) for h in z["hotels"])
+        snapshots[:] = [z]
+
+    class TestStudio(w.Studio):
+        pass
+
+    TestStudio.commands = commands
+    cfg = config()
+    with (
+        w.Dolphin() as d,
+        patch.object(w, "decide", choose),
+        patch.object(w.Studio, "render", render),
+        patch.object(w, "time", Mock(wraps=w.time, sleep=lambda _: None)),
+    ):
+        session = TestStudio(d, cfg, emit, roster(cfg)[1])
+        session.run()
+        assert session.done if turns == 2 else session.finished
+        assert sum(calls.values()) + 1 == sum(session.attempts.values())
+        assert session.completed == (turns if turns == 2 else turns - 1)
+        assert not session.control.bid
+        assert set(session.path.glob("turns/*/info.json")) == {
+            session.path / "turns" / str(t) / "info.json"
+            for t in range(1, session.completed + 1)
+        }
+        print("Complete", turns, session.attempts, sum(calls.values()), flush=True)
+        for t in sorted({1, session.completed}):
+            cfg = config()
+            recovered = w.Studio(d, cfg, emit, roster(cfg)[1])
+            ref = f"{session.id}/turns/{t}"
+            info = (w.SAVES / ref / "info.json").read_text()
+            assert "dummy-local-key" not in info
+            recovered.restore(ref)
+            recovered.budget()
+            recovered.observe()
+            assert recovered.paused and recovered.completed == t
+            assert recovered.attempts == session.attempts
+            for name in NAMES:
+                assert recovered.history[name] == [
+                    h for h in session.history[name] if h["turn"] <= t
+                ]
+            print("Rewind verified", t, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--turns", type=int, choices=[2, 20, 35, 50], default=2)
+    args = parser.parse_args()
+    with (
+        tempfile.TemporaryDirectory(dir=".local") as temp,
+        patch.object(w, "SAVES", Path(temp).resolve()),
+    ):
+        run(w.SAVES, args.turns)

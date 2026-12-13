@@ -1,0 +1,222 @@
+"""Exercise the real Wii controller with scripted replies and no API calls.
+
+Run from the project root with .venv/bin/python tests/live_tycoon.py.
+--turns 50 runs a full-length soak. --darts runs isolated inventory fixtures.
+"""
+
+import argparse
+import struct
+import sys
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from party.dolphin import Dolphin
+from party.players import NAMES
+from party.prepare8 import BOARD, PLAYER, SCENE, SYSTEM, start
+from party.tycoon import Awards, BoardControl, SingleSeat, word
+
+
+def opening(d):
+    start(d, 20)
+    while d.read(SYSTEM + 18, 1) != bytes([0]):
+        assert d.frame < 8000
+        d.step(2)
+    state = Path(d.directory.name) / "preroll.sav"
+    d.save_file(state)
+    return state
+
+
+def events(d):
+    """Test fixtures only. Place a player one step before each event."""
+    state = opening(d)
+
+    def run(slot, space, route=None):
+        addr = PLAYER + slot * 280
+        d.write(addr + 16, struct.pack(">3H", space, space, space))
+        calls = []
+
+        def choose(p):
+            calls.append((p["decision"], p["at"]))
+            assert p["decision"] == "route" and route in p["choices"]
+            return route
+
+        control = BoardControl(d, NAMES, choose)
+        for _ in range(4500):
+            if d.read(SYSTEM + 18, 1)[0] != slot:
+                break
+            steps, at = struct.unpack(">BH", d.read(addr + 15, 3))
+            if 1 < steps <= 10 and at == space:
+                d.write(addr + 15, b"\x01")
+            control.tick()
+            d.step(2)
+        else:
+            raise AssertionError("Event failed to finish")
+        reached = int.from_bytes(d.read(addr + 16, 2), "big")
+        print(
+            "Start", space, "seat", slot, "reached", reached, "calls", calls, flush=True
+        )
+        if space in (16, 74, 35):
+            assert reached == {16: 15, 74: 61, 35: 93}[space]
+        assert calls == ([("route", 35)] if route else [])
+
+    # A genuine fork decision before the booth and zero timing inputs inside it.
+    run(0, 35, 93)
+    # Both signs must flip on each landing, including a reload of the cached map.
+    d.load_file(state)
+    d.step(4)
+    seat = SingleSeat(d, "Astra")
+    for slot, expected in enumerate(["DK", "Bowser", "DK"]):
+        snap = seat.status()
+        assert snap["dkBowser"] == expected
+        assert [row[3] for row in snap["board"] if row[0] in (15, 61)] == [expected] * 2
+        if slot < 2:
+            run(slot, 16 if slot == 0 else 74)
+    for space in (18, 52, 71, 91, 95, 85, 27):
+        d.load_file(state)
+        d.step(4)
+        d.write(PLAYER + 38, b"\0\x32")
+        d.write(SYSTEM + 0x50, bytes([0, 30, 0, 0] * 5))
+        run(0, space)
+
+
+def lucky(d):
+    """Take both taxis twice. Check all 28 amounts by name after competing bids."""
+    opening(d)
+    for i, space in enumerate([49, 69, 49, 69]):
+        d.write(PLAYER + 280 * i + 16, struct.pack(">3H", space, space, space))
+    bids = {}
+
+    def choose(p):
+        assert (
+            p["decision"] == "invest"
+            and p["turn"] == 2
+            and p["at"] in ("west lucky", "east lucky")
+        )
+        assert p["player"] not in bids
+        amount = len(bids) + 1
+        bids[p["player"]] = (p["at"], amount)
+        return amount
+
+    control = BoardControl(d, NAMES, choose)
+    for _ in range(26000):
+        turn = d.read(SYSTEM + 12, 1)[0]
+        if turn == 3:
+            break
+        slot = d.read(SYSTEM + 18, 1)[0]
+        if slot < 4 and word(d, SCENE) == BOARD:
+            addr = PLAYER + 280 * slot
+            steps, at = struct.unpack(">BH", d.read(addr + 15, 3))
+            if 1 <= steps <= 10:
+                if turn == 1 and at in (49, 69):
+                    d.write(addr + 15, bytes([1]))
+                elif turn == 2 and at in (274, 275):
+                    d.write(addr + 15, bytes([4]))
+        control.tick()
+        d.step(2)
+    assert turn == 3 and len(bids) == 4
+    snap = SingleSeat(d, "Astra").status()
+    for h in snap["hotels"]:
+        expected = {n: v if loc == h["location"] else 0 for n, (loc, v) in bids.items()}
+        assert h["invested"] == expected
+        if h["luckySpace"]:
+            assert h["owner"] == max(expected, key=expected.get) and h["value"] == 3
+            print(h, flush=True)
+
+
+def darts(d):
+    state = opening(d)
+    for item in (4, 5, 6, 255):
+        calls = []
+
+        def choose(p, calls=calls):
+            calls.append(p["decision"])
+            return p["choices"][-1] if p["decision"] == "candy" else p["choices"][0]
+
+        d.load_file(state)
+        d.step(4)
+        d.write(PLAYER + 6, bytes([item, 255, 255]))
+        control = BoardControl(d, NAMES, choose)
+        for n in range(0, 9000, 2):
+            if d.read(SYSTEM + 18, 1) == bytes([1]):
+                break
+            control.tick()
+            d.step(2)
+        else:
+            raise AssertionError("CPU failed to finish its turn")
+        print(item, n, calls, flush=True)
+        assert calls.count("candy") == int(item != 255)
+        assert item == 255 or item not in d.read(PLAYER + 6, 3)
+
+
+def match(d, turns):
+    start(d, turns)
+    calls = Counter()
+
+    def choose(p):
+        assert word(d, SCENE) == BOARD
+        key = (p["turn"], p["player"], p["decision"], p["at"])
+        calls[key] += 1
+        assert calls[key] == 1 and len(p["choices"]) >= 2
+        assert len(p["hotels"]) == 7 and len(p["board"]) == 118
+        assert all(set(h["invested"]) == set(NAMES) for h in p["hotels"])
+        assert [h["luckySpace"] for h in p["hotels"][-2:]] == [20, 21]
+        assert [tile[3] for tile in p["board"] if tile[0] in (15, 61)] == [
+            p["dkBowser"]
+        ] * 2
+        print(d.frame, key, p["dkBowser"], flush=True)
+        return p["choices"][
+            0 if p["decision"] == "invest" and len(calls) % 2 == 0 else -1
+        ]
+
+    control = BoardControl(d, NAMES, choose)
+    awards = Awards()
+    last_turn = began = 0
+    while d.frame < 60000 * turns:
+        if d.frame % 600 == 0:
+            turn = d.read(SYSTEM + 12, 1)[0]
+            if turn > last_turn:
+                print("Round", turn, d.frame, flush=True)
+                last_turn = turn
+                began = d.frame
+            assert d.frame - began < 60000, "Round stalled"
+        scene = word(d, SCENE)
+        if (
+            scene == BOARD
+            and turns == 2
+            and d.read(SYSTEM + 12, 1) == bytes([3])
+            and d.read(SYSTEM + 18, 1) == bytes([0])
+        ):
+            break
+        control.tick()
+        if scene == 1:
+            if awards.advance(d):
+                assert turns != 2
+                break
+            assert awards.frames < 20000
+        else:
+            d.step(2)
+    else:
+        raise AssertionError("Wii test exceeded frame budget")
+    assert control.bid is None
+    print(turns, "rounds", len(calls), "decisions", d.frame, "frames")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--turns", type=int, choices=[2, 20, 35, 50], default=2)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--darts", action="store_true")
+    group.add_argument("--events", action="store_true")
+    group.add_argument("--lucky", action="store_true")
+    args = parser.parse_args()
+    with Dolphin() as game:
+        if args.events:
+            events(game)
+        elif args.lucky:
+            lucky(game)
+        elif args.darts:
+            darts(game)
+        else:
+            match(game, args.turns)

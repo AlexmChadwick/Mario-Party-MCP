@@ -175,6 +175,10 @@ class Watch:
 
 def run(config, output):
     game, index = config["game"], config["index"]
+    if game == 8:
+        from .wii_studio import watch
+
+        return watch(config, output, roster(config))
     validate(game, "quick", index)
     if game == 3 and index >= 6:
         raise ValueError("Select a four-player board.")

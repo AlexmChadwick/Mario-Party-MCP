@@ -7,6 +7,7 @@ struct Watch: View {
   @State private var copied = ""
   @State private var end = false
   @State private var showLimit = false
+  @State private var showHotels = false
   @State private var proposedLimit = 0
   func copy(_ message: String, _ label: String) {
     let p = NSPasteboard.general
@@ -29,7 +30,9 @@ struct Watch: View {
               Image(systemName: "play.fill").font(.caption2).foregroundStyle(Color.ink)
             }
             Spacer()
-            if let s = score, seat != nil {
+            if let s = score, seat != nil,
+              !(match.game == 8 && ["Final results", "Results ready"].contains(state.activity))
+            {
               HStack(spacing: 3) {
                 Image(systemName: "star.fill").foregroundStyle(Color(rgb: 0xe69b00))
                 Text("\(s.stars)")
@@ -78,7 +81,8 @@ struct Watch: View {
           Text(
             seat.error != nil
               ? "Waiting for your choice"
-              : state.active == name ? "Planning a move…" : "No move shared yet"
+              : state.active == name && (match.game != 8 || state.choosing == true)
+                ? "Planning a move…" : "No move shared yet"
           ).font(
             roundFont(12, .medium)
           ).foregroundStyle(Color.soft).padding(.leading, 6).padding(.bottom, 6)
@@ -120,7 +124,7 @@ struct Watch: View {
               .white.opacity(0.1), in: Capsule())
           }.foregroundStyle(.white).buttonStyle(.plain).help("Show recordings in Finder")
         }
-        if !state.testComplete {
+        if !state.testComplete && state.activity != "Results ready" {
           Button {
             match.send(state.paused ? "resume" : "pause")
           } label: {
@@ -180,9 +184,9 @@ struct Watch: View {
                   p.error != nil && p.mode != "cpu"
                 {
                   HStack {
-                    Button("Retry") { match.send("retry") }.help(
+                    Button("Retry") { match.send("retry", state.retryID ?? "") }.help(
                       "Retry may use additional paid requests.")
-                    Button("Use CPU") { match.send("cpu", active) }
+                    if match.game != 8 { Button("Use CPU") { match.send("cpu", active) } }
                   }
                 }
               }
@@ -257,38 +261,56 @@ struct Watch: View {
           }
           .help(
             "Show each model’s latest public move and reason. Native CPUs provide no commentary.")
-          HStack {
-            Text("Bubbles").font(roundFont(13))
-            Spacer()
-            Picker(
-              "",
-              selection: Binding(
-                get: { match.mode },
-                set: {
-                  match.mode = $0
-                  match.send("mode", $0)
-                })
-            ) {
-              Text("Off").tag("off")
-              Text("Move").tag("move")
-              Text("Move + reason").tag("details")
-            }.labelsHidden().fixedSize()
-          }
-          HStack {
-            Button {
-              copy(state.code, "Room")
-            } label: {
-              Label(copied == "Room" ? "Copied" : "Copy room code", systemImage: "doc.on.doc")
-            }.buttonStyle(.plain).font(roundFont(12))
-            Spacer()
-            if state.activity == "Final results" && !state.paused {
-              Button("Tap A") { match.send("tap") }.help("Advance the awards")
-            } else if let active = state.active,
-              state.player(active)?.mode == "cpu" && !state.paused
-            {
-              Button("Tap A") { match.send("tap") }.help("Advance a stalled CPU prompt")
+          if match.game != 8 {
+            HStack {
+              Text("Bubbles").font(roundFont(13))
+              Spacer()
+              Picker(
+                "",
+                selection: Binding(
+                  get: { match.mode },
+                  set: {
+                    match.mode = $0
+                    match.send("mode", $0)
+                  })
+              ) {
+                Text("Off").tag("off")
+                Text("Move").tag("move")
+                Text("Move + reason").tag("details")
+              }.labelsHidden().fixedSize()
             }
-          }.frame(height: 25)
+            HStack {
+              Button {
+                copy(state.code, "Room")
+              } label: {
+                Label(copied == "Room" ? "Copied" : "Copy room code", systemImage: "doc.on.doc")
+              }.buttonStyle(.plain).font(roundFont(12))
+              Spacer()
+              if state.activity == "Final results" && !state.paused {
+                Button("Tap A") { match.send("tap") }.help("Advance the awards")
+              } else if let active = state.active,
+                state.player(active)?.mode == "cpu" && !state.paused
+              {
+                Button("Tap A") { match.send("tap") }.help("Advance a stalled CPU prompt")
+              }
+            }.frame(height: 25)
+          } else {
+            Button {
+              showHotels.toggle()
+            } label: {
+              HStack {
+                Label("Hotels", systemImage: "building.2.fill")
+                Spacer()
+                Text("\(state.dkBowser ?? "…") spaces")
+                Image(systemName: "chevron.right").font(.caption)
+              }.font(roundFont(13)).padding(9).foregroundStyle(Color.ink)
+                .background(Color.gold.opacity(0.32), in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain).popover(isPresented: $showHotels, arrowEdge: .leading) {
+              HotelTable(state: state)
+            }
+            Label("Darts and minigames on CPU", systemImage: "gamecontroller.fill")
+              .font(roundFont(12))
+          }
         }.padding(15).frame(width: match.sidebar ? 292 : 264).card()
       }
     }.foregroundStyle(Color.ink).padding(22)

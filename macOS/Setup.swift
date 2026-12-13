@@ -60,7 +60,17 @@ struct SectionTitle: View {
     Label(title, systemImage: symbol).font(roundFont(21, .heavy)).foregroundStyle(Color.ink)
   }
 }
+extension Kind {
+  static func options(for game: Int) -> [Kind] {
+    game == 8 ? [.cpu, .shared, .saved, .api] : allCases
+  }
+  func title(for game: Int) -> String {
+    game == 8 && self == .cpu ? "Very Hard CPU" : title
+  }
+}
+
 struct SeatEdit: View {
+  let game: Int
   @Binding var target: Seat
   let i: Int
   let initial: Kind?
@@ -76,7 +86,7 @@ struct SeatEdit: View {
         Text("Player \(i+1)").foregroundStyle(Color.soft)
       }
       Picker("Play using", selection: $draft.kind) {
-        ForEach(Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+        ForEach(Kind.options(for: game), id: \.self) { Text($0.title(for: game)).tag($0) }
       }
       switch draft.kind {
       case .cpu: Text("The game’s own CPU handles the board and minigames. No account required.")
@@ -161,7 +171,7 @@ struct PlayerRow: View {
         choosing = true
       } label: {
         HStack {
-          Text(seat.kind.title)
+          Text(seat.kind.title(for: match.game))
           Spacer()
           Image(systemName: "chevron.down").font(.caption.bold())
         }
@@ -169,7 +179,7 @@ struct PlayerRow: View {
         .background(colors[i].opacity(0.16), in: Capsule())
       }.buttonStyle(.plain).popover(isPresented: $choosing) {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Kind.allCases, id: \.self) { k in
+          ForEach(Kind.options(for: match.game), id: \.self) { k in
             Button {
               choosing = false
               if k == .shared {
@@ -186,7 +196,7 @@ struct PlayerRow: View {
               }
             } label: {
               HStack {
-                Text(k.title)
+                Text(k.title(for: match.game))
                 Spacer()
                 if k == seat.kind { Image(systemName: "checkmark") }
               }
@@ -207,7 +217,9 @@ struct PlayerRow: View {
       }
       .buttonStyle(.plain).help("Configure \(names[i])")
     }.frame(height: 57).sheet(isPresented: $editing) {
-      SeatEdit(target: $match.seats[i], i: i, initial: pending, defaultModel: match.defaultModel)
+      SeatEdit(
+        game: match.game, target: $match.seats[i], i: i, initial: pending,
+        defaultModel: match.defaultModel)
     }.sheet(isPresented: $manageKey) { SharedKeySheet(match: match, player: i) }
   }
 }
@@ -223,7 +235,7 @@ struct BoardPicker: View {
         Text("\(match.index+1) / \(choices.count)").font(roundFont(13)).foregroundStyle(Color.soft)
       }
       HStack(spacing: 8) {
-        ForEach(1...3, id: \.self) { g in
+        ForEach([1, 2, 3, 8], id: \.self) { g in
           Button {
             guard match.game != g else { return }
             match.resume = ""
@@ -264,7 +276,7 @@ struct BoardPicker: View {
             arrow(-1)
             Spacer()
             arrow(1)
-          }.padding(12)
+          }.padding(12).opacity(choices.count == 1 ? 0 : 1).disabled(choices.count == 1)
           VStack {
             Spacer()
             Button {
@@ -402,7 +414,7 @@ struct Setup: View {
         }
         .sheet(isPresented: $saves) { Saves(match: match) }
         Button {
-          NSWorkspace.shared.open(project.appendingPathComponent("MULTIPLAYER.md"))
+          NSWorkspace.shared.open(project.appendingPathComponent(match.game == 8 ? "TYCOON.md" : "MULTIPLAYER.md"))
         } label: {
           Label("Guide", systemImage: "questionmark.circle")
         }
@@ -414,8 +426,14 @@ struct Setup: View {
             SectionTitle("person.2.fill", "Players")
             Spacer()
             Menu("Set all") {
-              Button("Master CPU") { match.seats = [Seat](repeating: Seat(), count: 4) }
-              Button("Open seats") { match.seats = [Seat](repeating: Seat(kind: .open), count: 4) }
+              Button(Kind.cpu.title(for: match.game)) {
+                match.seats = [Seat](repeating: Seat(), count: 4)
+              }
+              if match.game != 8 {
+                Button("Open seats") {
+                  match.seats = [Seat](repeating: Seat(kind: .open), count: 4)
+                }
+              }
               Button("Shared OpenAI key") {
                 if match.hasSharedKey {
                   match.seats = match.seats.map { _ in
@@ -443,14 +461,19 @@ struct Setup: View {
             Divider()
           }
           Spacer(minLength: 2)
-          HStack {
-            Label("Thought bubbles", systemImage: "bubble.left.fill").font(roundFont(14))
-            Spacer()
-            Picker("", selection: $match.mode) {
-              Text("Off").tag("off")
-              Text("Move").tag("move")
-              Text("Move + reason").tag("details")
-            }.labelsHidden().fixedSize()
+          if match.game == 8 {
+            Label("Wii  •  CPU timing for all four players", systemImage: "gamecontroller.fill")
+              .font(roundFont(14)).foregroundStyle(Color.ink)
+          } else {
+            HStack {
+              Label("Thought bubbles", systemImage: "bubble.left.fill").font(roundFont(14))
+              Spacer()
+              Picker("", selection: $match.mode) {
+                Text("Off").tag("off")
+                Text("Move").tag("move")
+                Text("Move + reason").tag("details")
+              }.labelsHidden().fixedSize()
+            }
           }
           HStack {
             Label("Player thoughts in sidebar", systemImage: "sidebar.right").font(roundFont(14))
@@ -518,7 +541,9 @@ struct Setup: View {
         Text(
           (match.isTest
             ? "Play stops after two rounds. Each turn can take multiple requests. " : "")
-            + "OpenAI API players (\(match.apiCount)) can use up to \(match.limit) paid requests each, including up to five retries per failed move. Codex threads (\(match.codexCount)) consume Codex usage when they wake. Play begins when all seats are filled."
+            + (match.game == 8
+              ? "Each API player has a limit of \(match.limit) paid calls. Only investments, forks and Candy use prompt a model. Failed requests wait for a manual retry."
+              : "OpenAI API players (\(match.apiCount)) can use up to \(match.limit) paid requests each, including up to five retries per failed move. Codex threads (\(match.codexCount)) consume Codex usage when they wake. Play begins when all seats are filled.")
         )
       }
   }
@@ -527,6 +552,12 @@ struct Setup: View {
       return "End of turn \(number)  •  New branch  •  Opens paused"
     }
     if !match.resume.isEmpty { return "Resume from autosave  •  Opens paused" }
+    if match.game == 8 {
+      if match.seats.contains(where: { $0.kind == .open || $0.kind == .codex }) {
+        return "Switch open seats and Codex threads to API or CPU."
+      }
+      return "\(match.turns) rounds  •  \(match.apiCount) API players  •  CPU timing for all"
+    }
     if match.isTest {
       if match.record.contains(.share) && match.seats.allSatisfy({ $0.kind == .cpu }) {
         return "Two rounds  •  CPUs have no lines to narrate  •  No API calls"

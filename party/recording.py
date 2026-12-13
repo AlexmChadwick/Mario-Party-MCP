@@ -67,7 +67,7 @@ def wrap(txt, size, bold=False, width=260):
 
 
 @lru_cache(maxsize=8)
-def sidebar(turn, total, active, rows):
+def sidebar(turn, total, active, rows, *, wii=False):
     panel = Image.new("RGB", (320, 720), "#10162e")
     d = ImageDraw.Draw(panel)
     d.text((20, 15), "PARTY WATCH", font=font(21, True), fill="#ffd25a")
@@ -93,7 +93,9 @@ def sidebar(turn, total, active, rows):
         d.text((29, y + 12), name, font=font(22, True), fill=c)
         d.text(
             (290, y + 16),
-            f"{stars} {'star' if stars == 1 else 'stars'}   {coins} {'coin' if coins == 1 else 'coins'}",
+            "Final results"
+            if stars is None
+            else f"{stars} {'star' if stars == 1 else 'stars'}   {coins} {'coin' if coins == 1 else 'coins'}",
             font=font(17, True),
             anchor="ra",
             fill="#ffda73",
@@ -119,7 +121,9 @@ def sidebar(turn, total, active, rows):
         if not move and not reason:
             d.text(
                 (30, y + 76),
-                "Planning a move…" if name == active else "No move shared yet",
+                "Planning a move…"
+                if name == active and not wii
+                else "No move shared yet",
                 font=font(16),
                 fill="#aab8dc",
             )
@@ -142,11 +146,15 @@ def sidebar(turn, total, active, rows):
 
 
 def needed(config):
-    # Cap video at 3 Mbps + 128 kbps stereo. Budget 3 minutes per turn.
+    # Cap video at 3 Mbps + 128 kbps stereo. Allow longer Wii rounds and
+    # room for each retained Dolphin checkpoint on the local volume.
     tracks, narrate = OUTPUTS[config.get("record", "off")]
     # Export needs a staging MP4 and a fast-start copy before publication.
     copies = len(tracks) + (2 if narrate else 0)
-    return RESERVE + copies * config.get("turns", 20) * 180 * 400_000
+    wii = config.get("game") == 8
+    seconds = 300 if wii else 180
+    saves = 64 * 1024**2 if wii else 0
+    return RESERVE + config.get("turns", 20) * (copies * seconds * 400_000 + saves)
 
 
 def ensure_space(path, amount):
@@ -157,7 +165,7 @@ def ensure_space(path, amount):
 
 
 class Encoder:
-    def __init__(self, directory, mode):
+    def __init__(self, directory, mode, *, sample_rate=44100):
         if mode not in MODES[1:]:
             raise RecordingError("Choose a recording mode.")
         exe = shutil.which("ffmpeg")
@@ -209,7 +217,7 @@ class Encoder:
                 "-f",
                 "s16le",
                 "-ar",
-                "44100",
+                str(sample_rate),
                 "-ac",
                 "2",
                 "-i",

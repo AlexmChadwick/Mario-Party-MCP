@@ -86,7 +86,18 @@ struct Thought: Decodable {
   let move, reason: String
   let turn: Int
 }
+struct Hotel: Decodable {
+  let location: String
+  let owner: String?
+  let invested: [String: Int]
+  let value, space, total: Int
+  let locked: Bool
+}
 struct Status: Decodable {
+  let hotels: [Hotel]?
+  let dkBowser: String?
+  let choosing: Bool?
+  let retryID: String?
   let thoughts: [String: Thought]
   let selectedGame: Int
   let selectedBoard: String
@@ -172,11 +183,16 @@ final class Match: ObservableObject {
   var isMetered: Bool { apiCount + codexCount > 0 }
   var board: Board { boards[game - 1][index] }
   var preview: NSImage? {
-    NSImage(contentsOf: project.appendingPathComponent(".local/studio/\(game)-\(index).jpg"))
+    if game == 8 { return NSImage(contentsOf: project.appendingPathComponent(".local/tycoon.jpg")) }
+    return NSImage(contentsOf: project.appendingPathComponent(".local/studio/\(game)-\(index).jpg"))
   }
 
   func start() {
     guard !running else { return }
+    if game == 8 && seats.contains(where: { $0.kind == .open || $0.kind == .codex }) {
+      error = "Choose API or CPU players for Koopa’s Tycoon Town."
+      return
+    }
     guard seats.allSatisfy({ $0.valid }) else {
       error = "Finish setting up the highlighted players first."
       return
